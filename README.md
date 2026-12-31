@@ -64,18 +64,22 @@ are from upstream Dust3D / Dust3D Web.
   see [Rebuilding the engine on Windows](#rebuilding-the-engine-on-windows))
 
 A prebuilt engine is committed under `public/engine/`, so you can run and develop the web UI
-without installing Emscripten.
+without installing Emscripten (the `vendor/dust3d` submodule is still needed for its resources,
+see [Quick start](#quick-start)).
 
 ## Quick start
 
 ```sh
-git clone https://github.com/ZyuanC/Dust3D-Web-Forge.git
+git clone --recurse-submodules https://github.com/ZyuanC/Dust3D-Web-Forge.git
 cd Dust3D-Web-Forge
 pnpm install
 pnpm dev            # http://localhost:5173
 ```
 
-`git submodule update --init` is only needed to rebuild the engine or run the Node tests.
+The `vendor/dust3d` submodule is required even for the web UI: the app imports its
+`application/resources/` files (`human_head.glb`, `rig_*.xml`). If you cloned without
+`--recurse-submodules`, run `git submodule update --init --depth 1` before `pnpm dev` (a full
+`git submodule update --init` is only needed to rebuild the engine or run the Node tests).
 Press <kbd>?</kbd> in the app for the mouse and keyboard controls.
 
 ### Build and preview
