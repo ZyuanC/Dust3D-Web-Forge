@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import { engineAssets } from '../src/document/assets.ts';
 import { decodePng } from './png.ts';
 import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** The rig templates the desktop app ships (application/resources/rig_*.xml). */
 export function rigTemplates(): string[] {
-  const dir = new URL('../vendor/dust3d/application/resources/', import.meta.url).pathname;
+  const dir = fileURLToPath(new URL('../vendor/dust3d/application/resources/', import.meta.url));
   return readdirSync(dir).filter((f) => /^rig_.*\.xml$/.test(f)).map((f) => readFileSync(join(dir, f), 'utf8'));
 }
 
@@ -81,8 +82,8 @@ export interface NodeEngine {
 }
 
 export async function loadNodeEngine(): Promise<NodeEngine> {
-  const root = new URL('..', import.meta.url).pathname;
-  const { default: create } = await import(join(root, 'build/engine/node/dust3d-engine-node.mjs'));
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const { default: create } = await import(pathToFileURL(join(root, 'build/engine/node/dust3d-engine-node.mjs')).href);
   const engine = await create();
   const pending = new Map<number, (r: NodeResult) => void>();
   engine.onGenerated = (id: number, ptr: number) => {

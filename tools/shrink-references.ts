@@ -9,6 +9,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readDs3, writeDs3 } from '../src/ds3.ts';
 import { encodeJpeg } from './jpeg.ts';
 import { decodePng } from './png.ts';
@@ -41,7 +42,7 @@ export function shrinkReference(bytes: Uint8Array): { bytes: Uint8Array; before:
 }
 
 if (import.meta.main) {
-  const root = new URL('..', import.meta.url).pathname;
+  const root = fileURLToPath(new URL('..', import.meta.url));
   const models = join(root, 'public/models');
   const args = process.argv.slice(2);
   const paths = args.length ? args : (JSON.parse(await readFile(join(models, 'index.json'), 'utf8')) as string[]).map((p) => join(models, p));

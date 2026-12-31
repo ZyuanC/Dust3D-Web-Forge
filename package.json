@@ -1,7 +1,8 @@
 {
-  "name": "dust3d-web",
+  "name": "dust3d-web-forge",
+  "description": "Dust3D Web Forge — a customized, AI-refined edition of Dust3D Web, the browser version of Dust3D",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

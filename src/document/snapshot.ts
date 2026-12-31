@@ -141,6 +141,14 @@ export function parseSnapshotXml(xml: string): Snapshot {
 export interface SerializeOptions {
   /** Keep "__" attributes (for the engine: __dirty). Saved files leave them out. */
   includeInternal?: boolean;
+  /**
+   * With includeInternal: the "__dirty" value of each part / component, written for
+   * them instead of cloning the snapshot and storing it as an attribute.
+   */
+  dirty?: {
+    parts?: ReadonlyMap<string, boolean>;
+    components?: ReadonlyMap<string, boolean>;
+  };
 }
 
 function escapeXml(s: string): string {
@@ -152,9 +160,15 @@ function sortedKeys(o: object): string[] {
   return Object.keys(o).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-function attributes(attrs: Attrs, skip: (key: string) => boolean): string {
+function attributes(attrs: Attrs, skip: (key: string) => boolean, extra?: [string, string]): string {
+  let keys = Object.keys(attrs);
+  if (extra) keys = keys.filter((key) => key !== extra[0]).concat(extra[0]);
+  keys.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   let out = '';
-  for (const key of sortedKeys(attrs)) if (!skip(key)) out += ` ${key}="${escapeXml(attrs[key])}"`;
+  for (const key of keys) {
+    if (extra && key === extra[0]) out += ` ${key}="${escapeXml(extra[1])}"`;
+    else if (!skip(key)) out += ` ${key}="${escapeXml(attrs[key])}"`;
+  }
   return out;
 }
 
@@ -165,6 +179,9 @@ function sortedValues(m: Map<string, Attrs>): Attrs[] {
 export function serializeSnapshotXml(s: Snapshot, options: SerializeOptions = {}): string {
   const internal = (key: string) => !options.includeInternal && key.startsWith('__');
   const none = () => false;
+  const dirtyParts = options.includeInternal ? options.dirty?.parts : undefined;
+  const dirtyComponents = options.includeInternal ? options.dirty?.components : undefined;
+  const dirtyExtra = (map: ReadonlyMap<string, boolean>, id: string): [string, string] => ['__dirty', map.get(id) ? 'true' : 'false'];
   const out: string[] = ['<?xml version="1.0" encoding="UTF-8"?>\n'];
   out.push(`<canvas${attributes(s.canvas, none)}>\n`);
 
@@ -177,7 +194,9 @@ export function serializeSnapshotXml(s: Snapshot, options: SerializeOptions = {}
   out.push(' </edges>\n');
 
   out.push(' <parts>\n');
-  for (const part of sortedValues(s.parts)) out.push(`  <part${attributes(part, internal)}/>\n`);
+  for (const part of sortedValues(s.parts)) {
+    out.push(`  <part${attributes(part, internal, dirtyParts ? dirtyExtra(dirtyParts, part.id) : undefined)}/>\n`);
+  }
   out.push(' </parts>\n');
 
   if (s.rootComponent.children !== undefined) {
@@ -188,7 +207,8 @@ export function serializeSnapshotXml(s: Snapshot, options: SerializeOptions = {}
       if (!component || visited.has(id)) return; // guard against cycles
       visited.add(id);
       const prefix = ' '.repeat(depth);
-      out.push(`${prefix}  <component${attributes(component, (k) => k === 'children' || internal(k))}>\n`);
+      const extra = dirtyComponents ? dirtyExtra(dirtyComponents, id) : undefined;
+      out.push(`${prefix}  <component${attributes(component, (k) => k === 'children' || internal(k), extra)}>\n`);
       for (const child of splitIds(component.children)) writeComponent(child, depth + 1);
       out.push(`${prefix}  </component>\n`);
     };

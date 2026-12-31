@@ -142,8 +142,75 @@ const gridRows = computed<Row[]>(() => {
   return rows;
 });
 
-/** Where the grid is: the groups above it, each a way back up. */
-const trail = computed(() => {
+// ---------------------------------------------------------------------------------
+// filter: a compact field above the list. Empty: the normal tree / grid. Typing shows
+// the parts whose name matches (and the groups holding them, or matching by name and
+// then everything in them); expansion state and the grid's current group are ignored
+// while searching, so a match anywhere in the model is found.
+
+const filter = ref('');
+const needle = computed(() => filter.value.trim().toLowerCase());
+
+function partMatches(row: PartRow, q: string): boolean {
+  return [row.name, row.editName, row.fallback].some((text) => text.toLowerCase().includes(q));
+}
+
+/** Matching rows of the whole tree (groups with matches, or matching by name). */
+const searchRows = computed<Row[]>(() => {
+  const q = needle.value;
+  if (!q) return [];
+  const d = doc();
+  const numbers = partNumbers();
+  const rows: Row[] = [];
+  const seen = new Set<string>();
+  const walk = (ids: string[], depth: number, forceAll: boolean): boolean => {
+    let any = false;
+    for (const id of ids) {
+      const component = d.snapshot.components.get(id);
+      if (!component || seen.has(id)) continue;
+      seen.add(id);
+      if (d.isGroup(id)) {
+        const row = groupRow(id, depth);
+        const selfMatch = row.name.toLowerCase().includes(q);
+        const start = rows.length;
+        rows.push(row);
+        const childMatch = walk(d.childrenOf(id), depth + 1, forceAll || selfMatch);
+        if (selfMatch || childMatch || forceAll) any = true;
+        else rows.length = start; // no match under it either: drop the group again
+      } else {
+        if (component.linkData && d.part(component.linkData)) {
+          const row = partRow(component.linkData, id, depth, numbers);
+          if (forceAll || partMatches(row, q)) {
+            rows.push(row);
+            any = true;
+          }
+        }
+        // a part's component may hold others (older documents)
+        if (walk(d.childrenOf(id), depth + 1, forceAll)) any = true;
+      }
+    }
+    return any;
+  };
+  walk(d.childrenOf(''), 0, false);
+  const listed = new Set([...d.snapshot.components.values()].map((c) => c.linkData));
+  for (const partId of d.snapshot.parts.keys()) {
+    if (listed.has(partId)) continue;
+    const row = partRow(partId, undefined, 0, numbers);
+    if (partMatches(row, q)) rows.push(row);
+  }
+  return rows;
+});
+
+const listRows = computed<Row[]>(() => (needle.value ? searchRows.value : treeRows.value));
+const gridViewRows = computed<Row[]>(() => (needle.value ? searchRows.value : gridRows.value));
+
+watch(needle, () => {
+  dropAt.value = undefined;
+  dragged = [];
+  renaming.value = undefined;
+});
+
+/** Where the grid is: the groups above it, each a way back up. */const trail = computed(() => {
   const d = doc();
   const out: { id: string; name: string }[] = [];
   for (let id: string | undefined = listing.value; id; id = d.parentOfComponent(id)) {
@@ -192,8 +259,8 @@ const tools = computed(() => {
   return { single, parentId, at, siblings, previous };
 });
 
-function edit(action: () => void) {
-  docRef.value.edit(action);
+function edit(action: () => void, label?: string) {
+  docRef.value.edit(action, label);
 }
 /** Components in the order the tree shows them (not the order they were selected in). */
 function inTreeOrder(ids: string[]): string[] {
@@ -202,23 +269,23 @@ function inTreeOrder(ids: string[]): string[] {
 }
 function groupSelected() {
   const d = docRef.value;
-  edit(() => (state.activeGroup = d.groupComponents(inTreeOrder(targets.value))));
+  edit(() => (state.activeGroup = d.groupComponents(inTreeOrder(targets.value))), 'Group parts');
 }
 function ungroup() {
   const d = docRef.value;
-  edit(() => d.ungroupComponent(tools.value.single!));
+  edit(() => d.ungroupComponent(tools.value.single!), 'Ungroup');
   state.activeGroup = undefined;
 }
 function moveBy(delta: number) {
-  edit(() => docRef.value.moveComponentBy(tools.value.single!, delta));
+  edit(() => docRef.value.moveComponentBy(tools.value.single!, delta), 'Reorder parts');
 }
 function moveInto() {
-  edit(() => docRef.value.moveComponentTo(tools.value.single!, tools.value.previous!));
+  edit(() => docRef.value.moveComponentTo(tools.value.single!, tools.value.previous!), 'Move into group');
 }
 function moveOut() {
   const d = docRef.value;
   const { single, parentId } = tools.value;
-  edit(() => d.moveComponentTo(single!, d.parentOfComponent(parentId!) ?? '', parentId));
+  edit(() => d.moveComponentTo(single!, d.parentOfComponent(parentId!) ?? '', parentId), 'Move out of group');
 }
 
 // ---------------------------------------------------------------------------------
@@ -235,7 +302,7 @@ const rowParts = (row: Row) => (row.kind === 'group' ? partsUnder(row.id) : [row
  * A group's row picks the parts in it; a group picked alone shows its options.
  */
 function clickRow(row: Row, e: MouseEvent) {
-  const rows = state.partsView === 'grid' ? gridRows.value : treeRows.value;
+  const rows = state.partsView === 'grid' ? gridViewRows.value : listRows.value;
   const toggle = e.metaKey || e.ctrlKey;
   const from = e.shiftKey && anchor.value ? rows.findIndex((r) => r.id === anchor.value) : -1;
   const to = rows.indexOf(row);
@@ -268,6 +335,7 @@ let dragged: string[] = [];
 const dropAt = ref<{ id: string; where: Where }>();
 
 function dragStart(row: Row, e: DragEvent) {
+  if (needle.value) return e.preventDefault();
   if (row.kind === 'part' && !row.componentId) return e.preventDefault();
   // the selection, if the row is in it; else the row alone
   dragged = isSelected(row) ? inTreeOrder(targets.value) : [row.id];
@@ -287,6 +355,7 @@ function destination(at: { id: string; where: Where }): { parent: string; before
 
 function dragOver(row: Row | undefined, e: DragEvent, grid = false) {
   if (!dragged.length) return;
+  if (needle.value) return;
   e.stopPropagation();
   let at: { id: string; where: Where };
   if (!row) at = { id: listing.value && state.partsView === 'grid' ? listing.value : '', where: 'into' };
@@ -324,7 +393,7 @@ function dropHere(e: DragEvent) {
   dragEnd();
   if (!at || !ids.length) return;
   const { parent, before } = destination(at);
-  edit(() => docRef.value.moveComponents(ids, parent, before));
+  edit(() => docRef.value.moveComponents(ids, parent, before), 'Move components');
 }
 
 function dragEnd() {
@@ -338,15 +407,29 @@ function toggleExpanded(row: GroupRow) {
   // a view setting (saved with the document, as the desktop does), not an undo step
   edit(() => docRef.value.setComponentAttributes([row.id], { expanded: row.expanded ? 'false' : 'true' }));
 }
-function setPart(partId: string, attrs: Record<string, string>) {
-  edit(() => docRef.value.setPartAttributes([partId], attrs));
+function setPart(partId: string, attrs: Record<string, string>, label = 'Change property') {
+  edit(() => docRef.value.setPartAttributes([partId], attrs), label);
+}
+/** The eye in the toolbar: hides every part while any shows, else shows them all. */
+const anyVisible = computed(() => {
+  const d = doc();
+  for (const id of d.snapshot.parts.keys()) if (d.isPartVisible(id)) return true;
+  return false;
+});
+function toggleAllVisible() {
+  const d = docRef.value;
+  const all = [...d.snapshot.parts.keys()];
+  if (!all.length) return;
+  const show = !anyVisible.value;
+  soloed = undefined;
+  edit(() => d.setPartAttributes(all, { visible: show ? 'true' : 'false' }), show ? 'Show all parts' : 'Hide all parts');
 }
 // Solo: ⌘- or ⌥-click an eye shows only that part (or the selection it is in);
 // again restores what was showing before.
 let soloed: { parts: Set<string>; hiddenBefore: Set<string> } | undefined;
 
 function clickEye(row: PartRow, e: MouseEvent) {
-  if (!e.metaKey && !e.ctrlKey && !e.altKey) return setPart(row.partId, { visible: row.visible ? 'false' : 'true' });
+  if (!e.metaKey && !e.ctrlKey && !e.altKey) return setPart(row.partId, { visible: row.visible ? 'false' : 'true' }, row.visible ? 'Hide part' : 'Show part');
   const d = docRef.value;
   const all = [...d.snapshot.parts.keys()];
   const showing = new Set(all.filter((id) => d.isPartVisible(id)));
@@ -358,7 +441,7 @@ function clickEye(row: PartRow, e: MouseEvent) {
     edit(() => {
       d.setPartAttributes(all.filter((id) => !hiddenBefore.has(id)), { visible: 'true' });
       d.setPartAttributes(all.filter((id) => hiddenBefore.has(id)), { visible: 'false' });
-    });
+    }, 'Show parts');
     return;
   }
   const parts = new Set(selected.value.has(row.partId) ? selected.value : [row.partId]);
@@ -368,7 +451,7 @@ function clickEye(row: PartRow, e: MouseEvent) {
   edit(() => {
     d.setPartAttributes([...parts], { visible: 'true' });
     d.setPartAttributes(all.filter((id) => !parts.has(id)), { visible: 'false' });
-  });
+  }, 'Solo part');
 }
 watch(docRef, () => (soloed = undefined));
 
@@ -376,8 +459,8 @@ function pickColor(row: PartRow, e: Event) {
   if (!row.componentId) return;
   const value = (e.target as HTMLInputElement).value;
   // live while picking, one undo step per pick
-  docRef.value.beginGesture();
-  edit(() => docRef.value.setComponentAttributes([row.componentId!], { color: `#ff${value.slice(1)}` }));
+  docRef.value.beginGesture('Change colour');
+  edit(() => docRef.value.setComponentAttributes([row.componentId!], { color: `#ff${value.slice(1)}` }), 'Change colour');
 }
 function startRename(id: string) {
   renaming.value = id;
@@ -389,6 +472,7 @@ function commitRename(row: Row, name: string) {
 }
 function openGroup(id: string) {
   listing.value = id;
+  filter.value = '';
 }
 
 const isSelected = (row: Row) => (row.kind === 'group' ? group.value === row.id : selected.value.has(row.partId) && !group.value);
@@ -408,6 +492,23 @@ const isSelected = (row: Row) => (row.kind === 'group' ? group.value === row.id 
     <button type="button" title="Move down" :disabled="tools.at < 0 || tools.at >= tools.siblings.length - 1" @click="moveBy(1)">↓</button>
     <button type="button" title="Into the group above" :disabled="!tools.previous || !doc().isGroup(tools.previous)" @click="moveInto">→</button>
     <button type="button" title="Out of its group" :disabled="!tools.parentId" @click="moveOut">←</button>
+    <button
+      type="button"
+      class="tool-icon toggle-all"
+      :title="anyVisible ? 'Hide all parts' : 'Show all parts'"
+      :aria-label="anyVisible ? 'Hide all parts' : 'Show all parts'"
+      :aria-pressed="anyVisible"
+      :disabled="!doc().snapshot.parts.size"
+      @click="toggleAllVisible"
+    >
+      <svg v-if="anyVisible" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1 8s2.6-5 7-5 7 5 7 5-2.6 5-7 5-7-5-7-5z" fill="none" stroke="currentColor" stroke-width="1.4" /><circle cx="8" cy="8" r="2.2" fill="currentColor" /></svg>
+      <svg v-else viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1 8s2.6-5 7-5 7 5 7 5-2.6 5-7 5-7-5-7-5z" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45" /><path d="M2 14L14 2" stroke="currentColor" stroke-width="1.4" /></svg>
+    </button>
+  </div>
+  <div v-if="doc().snapshot.parts.size" class="parts-filter">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M10.6 10.6L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+    <input v-model="filter" type="text" placeholder="Filter parts (⌘F)" aria-label="Filter parts" spellcheck="false" autocomplete="off" @keydown.esc.stop="filter = ''" />
+    <button v-if="filter" type="button" class="clear-filter" title="Clear filter" aria-label="Clear filter" @click="filter = ''">×</button>
   </div>
 
   <!-- list: the whole tree -->
@@ -422,14 +523,14 @@ const isSelected = (row: Row) => (row.kind === 'group' ? group.value === row.id 
     @dragleave.self="dropAt = undefined"
     @drop="dropHere"
   >
-    <template v-for="row in treeRows" :key="row.id">
+    <template v-for="row in listRows" :key="row.id">
       <li
         v-if="row.kind === 'group'"
         class="part-row group-row"
         :class="[{ selected: isSelected(row) }, dropClass(row.id)]"
         role="treeitem"
         :aria-expanded="row.expanded"
-        :draggable="renaming !== row.id"
+        :draggable="renaming !== row.id && !needle"
         @dragstart="dragStart(row, $event)"
         @dragover="dragOver(row, $event)"
         @drop="dropHere"
@@ -449,7 +550,7 @@ const isSelected = (row: Row) => (row.kind === 'group' ? group.value === row.id 
         class="part-row"
         :class="[{ selected: isSelected(row), 'hidden-part': !row.visible }, dropClass(row.id)]"
         role="treeitem"
-        :draggable="renaming !== row.id && !!row.componentId"
+        :draggable="renaming !== row.id && !!row.componentId && !needle"
         @dragstart="dragStart(row, $event)"
         @dragover="dragOver(row, $event)"
         @drop="dropHere"
@@ -472,14 +573,14 @@ const isSelected = (row: Row) => (row.kind === 'group' ? group.value === row.id 
             <svg v-if="row.visible" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 8s2.6-5 7-5 7 5 7 5-2.6 5-7 5-7-5-7-5z" fill="none" stroke="currentColor" stroke-width="1.4" /><circle cx="8" cy="8" r="2.2" fill="currentColor" /></svg>
             <svg v-else viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 8s2.6-5 7-5 7 5 7 5-2.6 5-7 5-7-5-7-5z" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45" /><path d="M2 14L14 2" stroke="currentColor" stroke-width="1.4" /></svg>
           </button>
-          <button type="button" class="icon" :class="{ on: row.locked }" :title="row.locked ? 'Unlock (L)' : 'Lock (L)'" :aria-label="row.locked ? 'Unlock (L)' : 'Lock (L)'" @click.stop="setPart(row.partId, { locked: row.locked ? 'false' : 'true' })">
+          <button type="button" class="icon" :class="{ on: row.locked }" :title="row.locked ? 'Unlock (L)' : 'Lock (L)'" :aria-label="row.locked ? 'Unlock (L)' : 'Lock (L)'" @click.stop="setPart(row.partId, { locked: row.locked ? 'false' : 'true' }, row.locked ? 'Unlock part' : 'Lock part')">
             <svg v-if="row.locked" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" /><path d="M5 7V5a3 3 0 016 0v2" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>
             <svg v-else viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45" /><path d="M5 7V5a3 3 0 015.6-1.5" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45" /></svg>
           </button>
         </div>
       </li>
     </template>
-    <li v-if="!treeRows.length" class="parts-empty">No parts yet. Press A and click in the canvas to start one.</li>
+    <li v-if="!listRows.length" class="parts-empty">{{ needle ? 'No matching parts.' : 'No parts yet. Press A and click in the canvas to start one.' }}</li>
   </ul>
 
   <!-- grid: one group's contents, as on the desktop -->
@@ -493,17 +594,17 @@ const isSelected = (row: Row) => (row.kind === 'group' ? group.value === row.id 
     @dragleave.self="dropAt = undefined"
     @drop="dropHere"
   >
-    <li v-if="trail.length" class="grid-trail">
+    <li v-if="trail.length && !needle" class="grid-trail">
       <button type="button" class="crumb" :class="{ 'drop-into': dropAt?.id === '' }" title="The top level (drop here to move to it)" @click="listing = ''" @dragover="dragOverCrumb('', $event)" @drop="dropHere">All</button>
       <template v-for="t in trail" :key="t.id"> › <button type="button" class="crumb" :class="{ 'drop-into': dropAt?.id === t.id && t.id !== listing }" title="Open this group (drop here to move into it)" @click="listing = t.id" @dragover="dragOverCrumb(t.id, $event)" @drop="dropHere">{{ t.name }}</button></template>
     </li>
-    <template v-for="row in gridRows" :key="row.id">
+    <template v-for="row in gridViewRows" :key="row.id">
       <li
         v-if="row.kind === 'group'"
         class="part-tile group-tile"
         :class="[{ selected: isSelected(row) }, dropClass(row.id)]"
         title="Double-click to open; double-click its name to rename it. Drop on it to move into it"
-        :draggable="renaming !== row.id"
+        :draggable="renaming !== row.id && !needle"
         @click="clickRow(row, $event)"
         @dblclick="openGroup(row.id)"
         @dragstart="dragStart(row, $event)"
@@ -520,7 +621,7 @@ const isSelected = (row: Row) => (row.kind === 'group' ? group.value === row.id 
         v-else
         class="part-tile"
         :class="[{ selected: isSelected(row), 'hidden-part': !row.visible, 'disabled-part': row.disabled }, dropClass(row.id)]"
-        :draggable="renaming !== row.id && !!row.componentId"
+        :draggable="renaming !== row.id && !!row.componentId && !needle"
         :title="[row.name, row.role, row.mirrored ? 'mirrored' : '', row.visible ? '' : 'hidden', row.locked ? 'locked' : ''].filter(Boolean).join(' · ')"
         @click="clickRow(row, $event)"
         @dragstart="dragStart(row, $event)"
@@ -538,6 +639,6 @@ const isSelected = (row: Row) => (row.kind === 'group' ? group.value === row.id 
         <span v-if="row.role" class="tile-role">{{ row.role }}</span>
       </li>
     </template>
-    <li v-if="!gridRows.length" class="parts-empty">No parts yet. Press A and click in the canvas to start one.</li>
+    <li v-if="!gridViewRows.length" class="parts-empty">{{ needle ? 'No matching parts.' : 'No parts yet. Press A and click in the canvas to start one.' }}</li>
   </ul>
 </template>

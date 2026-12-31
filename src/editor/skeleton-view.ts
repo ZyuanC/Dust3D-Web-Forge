@@ -2,11 +2,13 @@
 // profile at (x, y) and in the side profile at (z, y); both share one plane, in
 // canvas units (y down). Edits go through EditorDocument.
 //
-// Select mode: click / shift-click / drag a box to select; drag to move (in the
+// Select mode: click / shift-click / drag a box to select; double-click a node to
+// select its whole part (as clicking the part in the Parts list); drag to move (in the
 // profile you grabbed: front moves x/y, side moves z/y); wheel over a node or the
 // selection changes radius. Add mode: click to place a node; with a node selected the
 // new one extends from it; click an existing node to connect and finish.
-// Anywhere: wheel over empty space or pinch to zoom, middle-drag / space-drag to pan.
+// Anywhere: right-click to return to Select mode, wheel over empty space or pinch to zoom,
+// middle-drag / space-drag to pan.
 
 import type { EditorDocument, SkeletonNode } from '../document/document.ts';
 import { isTrue } from '../document/snapshot.ts';
@@ -37,6 +39,8 @@ export class SkeletonView {
   readonly selectedEdges = new Set<string>();
   onSelectionChange?: () => void;
   onModeChange?: (mode: EditMode) => void;
+  /** Right-click in Select mode: show the context menu at these client coordinates. */
+  onContextMenu?: (x: number, y: number) => void;
 
   private ctx: CanvasRenderingContext2D;
   private scale = 300; // css px per canvas unit
@@ -73,6 +77,7 @@ export class SkeletonView {
     this.canvas.addEventListener('pointermove', (e) => this.onPointerMove(e));
     this.canvas.addEventListener('pointerup', (e) => this.onPointerUp(e));
     this.canvas.addEventListener('pointercancel', (e) => this.onPointerUp(e));
+    this.canvas.addEventListener('dblclick', (e) => this.onDoubleClick(e));
     this.canvas.addEventListener('pointerleave', () => {
       this.pointer = undefined;
       this.hover = undefined;
@@ -140,6 +145,17 @@ export class SkeletonView {
     this.select(this.visibleNodes().map((n) => n.id));
   }
 
+  /**
+   * Selects every node of the part a node belongs to. Same selection as clicking the
+   * part's row in the Parts list (selectParts in store.ts).
+   */
+  selectPartOf(nodeId: string) {
+    const node = this.doc.node(nodeId);
+    if (!node) return;
+    const ids = [...this.doc.snapshot.nodes.values()].filter((n) => n.partId === node.partId).map((n) => n.id);
+    this.select(ids);
+  }
+
   /** Nodes acted on: selected nodes plus the ends of selected edges. */
   selectionNodeIds(): string[] {
     const ids = new Set(this.selectedNodes);
@@ -163,7 +179,17 @@ export class SkeletonView {
     if (!this.selectedNodes.size && !this.selectedEdges.size) return;
     const nodes = [...this.selectedNodes];
     const edges = [...this.selectedEdges];
-    this.doc.edit(() => this.doc.remove({ nodes, edges }));
+    this.doc.edit(() => this.doc.remove({ nodes, edges }), 'Delete nodes');
+  }
+
+  /** Desktop's Split: insert a middle node in each selected edge (one undo step). */
+  breakSelected() {
+    const edges = [...this.selectedEdges];
+    if (!edges.length) return;
+    this.doc.edit(() => {
+      for (const id of edges) this.doc.breakEdge(id);
+    }, 'Split edges');
+    this.select([], edges);
   }
 
   nudgeSelection(dxPx: number, dyPx: number, profile: Profile = 'front') {
@@ -171,7 +197,7 @@ export class SkeletonView {
     if (!ids.length) return;
     const dx = dxPx / this.scale;
     const dy = dyPx / this.scale;
-    this.doc.edit(() => this.doc.moveNodes(ids, profile === 'front' ? { x: dx, y: dy } : { z: dx, y: dy }));
+    this.doc.edit(() => this.doc.moveNodes(ids, profile === 'front' ? { x: dx, y: dy } : { z: dx, y: dy }), 'Move nodes');
   }
 
   scaleSelectionRadius(factor: number) {
@@ -182,7 +208,7 @@ export class SkeletonView {
         const n = this.doc.node(id);
         if (n) this.doc.setRadius([id], n.radius * factor);
       }
-    });
+    }, 'Change radius');
   }
 
   // -------------------------------------------------------------------------------
@@ -367,6 +393,18 @@ export class SkeletonView {
   private onPointerDown(e: PointerEvent) {
     this.canvas.focus();
     const p = this.eventPoint(e);
+    if (e.button === 2) {
+      // As on the desktop: right-click in Add mode returns to Select mode;
+      // right-click in Select mode opens the Split / Delete menu.
+      const wasAdd = this.mode === 'add';
+      this.setMode('select');
+      if (wasAdd) return;
+      const hit = this.hitTest(p);
+      if (hit?.kind === 'edge' && !this.selectedEdges.has(hit.id)) this.select([], [hit.id]);
+      else if (hit?.kind === 'node' && !this.selectedNodes.has(hit.id)) this.select([hit.id]);
+      this.onContextMenu?.(e.clientX, e.clientY);
+      return;
+    }
     if (e.button === 1 || (e.button === 0 && this.spaceDown)) {
       this.drag = { type: 'pan', start: p, tx: this.tx, ty: this.ty };
       this.canvas.setPointerCapture(e.pointerId);
@@ -414,7 +452,7 @@ export class SkeletonView {
     const from = this.addFrom();
     // Clicking another node connects to it (same profile, as the desktop does).
     if (hit?.kind === 'node' && from && hit.id !== from.id) {
-      this.doc.edit(() => this.doc.addEdge(from.id, hit.id));
+      this.doc.edit(() => this.doc.addEdge(from.id, hit.id), 'Connect nodes');
       this.select([hit.id]);
       this.setMode('select');
       return;
@@ -438,8 +476,16 @@ export class SkeletonView {
     let id: string | undefined;
     this.doc.edit(() => {
       id = this.doc.addNode({ ...at, radius: this.cursorRadius }, from?.id);
-    });
+    }, from ? 'Add node' : 'Add part');
     if (id) this.select([id]); // keep extending from the new node
+  }
+
+  /** Double-click a node in Select mode: select the whole part it belongs to. */
+  private onDoubleClick(e: MouseEvent) {
+    if (this.mode !== 'select') return;
+    const hit = this.hitTest(this.eventPoint(e));
+    if (hit?.kind !== 'node') return;
+    this.selectPartOf(hit.id);
   }
 
   private onPointerMove(e: PointerEvent) {
@@ -465,15 +511,17 @@ export class SkeletonView {
           // the mirrored copy moves the part it mirrors the other way in x
           drag.profile === 'front' ? { x: n.x + dx, y: n.y + dy } : drag.profile === 'mirror' ? { x: n.x - dx, y: n.y + dy } : { z: n.z + dx, y: n.y + dy },
         ]);
-      this.doc.edit(() => this.doc.setNodePositions(positions));
+      this.doc.edit(() => this.doc.setNodePositions(positions), 'Move nodes');
       return;
     }
     if (drag?.type === 'origin') {
       const dx = (p.x - drag.start.x) / this.scale;
       const dy = (p.y - drag.start.y) / this.scale;
       const o = drag.origin;
-      this.doc.edit(() =>
-        this.doc.setOrigin(drag.profile === 'front' ? { x: o.x + dx, y: o.y + dy, z: o.z } : { x: o.x, y: o.y + dy, z: o.z + dx }),
+      this.doc.edit(
+        () =>
+          this.doc.setOrigin(drag.profile === 'front' ? { x: o.x + dx, y: o.y + dy, z: o.z } : { x: o.x, y: o.y + dy, z: o.z + dx }),
+        'Move origin',
       );
       return;
     }
@@ -526,7 +574,8 @@ export class SkeletonView {
       this.zoomAt(p, Math.exp(-delta * 0.01));
       return;
     }
-    const factor = Math.exp(-delta * 0.002);
+    // About 10% per wheel notch (a notch is deltaY 100–120): fine enough for zoom and radius.
+    const factor = Math.exp(-delta * 0.001);
     if (this.mode === 'add') {
       this.cursorRadius = Math.max(0.002, Math.min(1, this.cursorRadius * factor));
       this.requestDraw();
@@ -542,7 +591,7 @@ export class SkeletonView {
       return;
     }
     // Radius: one undo step per burst of wheel events.
-    this.doc.beginGesture();
+    this.doc.beginGesture('Change radius');
     this.doc.edit(() => {
       for (const id of targets) {
         const n = this.doc.node(id);

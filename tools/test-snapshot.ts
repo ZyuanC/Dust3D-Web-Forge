@@ -3,11 +3,12 @@
 //   node tools/test-snapshot.ts
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readDs3 } from '../src/ds3.ts';
 import { EditorDocument } from '../src/document/document.ts';
 import { parseSnapshotXml, serializeSnapshotXml } from '../src/document/snapshot.ts';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const paths: string[] = JSON.parse(await readFile(join(root, 'public/models/index.json'), 'utf8'));
 let failures = 0;
 for (const path of paths) {

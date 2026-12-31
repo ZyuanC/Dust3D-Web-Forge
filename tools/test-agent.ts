@@ -5,6 +5,7 @@
 //   node tools/test-agent.ts [--only name] [--verbose]
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { EditorDocument } from '../src/document/document.ts';
 import { serializeSnapshotXml } from '../src/document/snapshot.ts';
 import { meshMetrics } from '../src/agent/metrics.ts';
@@ -18,7 +19,7 @@ import { tuneSeams } from '../src/agent/tune.ts';
 import { rigTemplateMap } from '../src/rig-template-parse.ts';
 import { loadNodeEngine, meshFingerprint, rigTemplates } from './node-engine.ts';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : undefined;
 const verbose = args.includes('--verbose');

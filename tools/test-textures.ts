@@ -3,11 +3,12 @@
 //   node tools/test-textures.ts [--only name] [--size 1024] [--png DIR]
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readDs3 } from '../src/ds3.ts';
 import { loadNodeEngine } from './node-engine.ts';
 import { encodePng } from './png.ts';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
 const arg = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const only = arg('--only');

@@ -13,6 +13,7 @@
 // horizontal) — world X = x - originX, Y = originY - y, Z = originZ - z.
 
 import { readDs3, writeDs3 } from '../ds3.ts';
+import type { CopiedNode, CopiedPart, PartsClipboard } from './clipboard.ts';
 import {
   type Attrs,
   type Snapshot,
@@ -54,6 +55,8 @@ export type ChangeKind = 'content' | 'state' | 'reference' | 'assets';
  * The desktop's X, Y, Z and radius locks: while one is on, moving nodes (or the origin)
  * leaves that coordinate alone, or resizing does nothing. Editor state, not saved.
  */
+/** Settings applied to newly created parts (the Settings dialog writes these). */
+export const newPartDefaults = { color: '' };
 export const editLocks = { x: false, y: false, z: false, radius: false };
 
 export class EditorDocument {
@@ -65,14 +68,15 @@ export class EditorDocument {
   name: string;
 
   // History entries carry the id of the state they hold, so undoing back to the saved
-  // state reads as unmodified.
-  private undoStack: { snapshot: Snapshot; state: number }[] = [];
-  private redoStack: { snapshot: Snapshot; state: number }[] = [];
+  // state reads as unmodified. Each also carries the label of the action that made it.
+  private undoStack: { snapshot: Snapshot; state: number; label?: string }[] = [];
+  private redoStack: { snapshot: Snapshot; state: number; label?: string }[] = [];
   private state = 0;
   private savedState = 0;
   private nextState = 1;
   private gestureBase?: Snapshot;
   private gestureVersion = 0;
+  private gestureLabel?: string;
   private version = 0;
   /** content: the model changed (regenerate); state: only undo/redo/saved state did. */
   private listeners = new Set<(kind: ChangeKind) => void>();
@@ -93,18 +97,31 @@ export class EditorDocument {
     return new EditorDocument(parseSnapshotXml(ds3.modelXml), assets, name);
   }
 
-  toDs3(): Uint8Array {
+  /** The .ds3 bytes without marking the document as saved (for autosave). */
+  serializeDs3(): Uint8Array {
     const model = new TextEncoder().encode(serializeSnapshotXml(this.snapshot));
-    this.savedState = this.state;
-    this.emit('state');
     // files added in this session that nothing uses (an undone pick) stay out
     const used = this.usedAssetIds();
     const kept = this.assets.filter((a) => !this.addedAssets.has(a.name) || used.has(assetId(a.name) ?? ''));
     return writeDs3([{ name: 'model.xml', type: 'model', data: model }, ...kept]);
   }
 
+  toDs3(): Uint8Array {
+    const bytes = this.serializeDs3();
+    this.savedState = this.state;
+    this.emit('state');
+    return bytes;
+  }
+
   get modified(): boolean {
     return this.state !== this.savedState;
+  }
+
+  /** Renames the file (title bar and the base of saved downloads); not an undo step. */
+  rename(name: string) {
+    if (!name || name === this.name) return;
+    this.name = name;
+    this.emit('state');
   }
 
   // -------------------------------------------------------------------------------
@@ -124,11 +141,12 @@ export class EditorDocument {
     this.index = undefined;
   }
 
-  /** One undoable edit. */
-  edit(fn: () => void) {
+  /** One undoable edit; `label` names the action for the undo / redo buttons. */
+  edit(fn: () => void, label?: string) {
     if (this.gestureBase) {
       // inside a gesture: part of it
       fn();
+      if (label && !this.gestureLabel) this.gestureLabel = label;
       this.emit();
       return;
     }
@@ -136,7 +154,7 @@ export class EditorDocument {
     const version = this.version;
     fn();
     if (this.version !== version) {
-      this.pushUndo(before);
+      this.pushUndo(before, label);
       this.emit();
     }
   }
@@ -152,17 +170,19 @@ export class EditorDocument {
   }
 
   /** Start a continuous edit (a drag): its updates become one undo step at endGesture(). */
-  beginGesture() {
+  beginGesture(label?: string) {
     if (this.gestureBase) return;
     this.gestureBase = cloneSnapshot(this.snapshot);
     this.gestureVersion = this.version;
+    this.gestureLabel = label;
   }
 
   endGesture() {
     if (!this.gestureBase) return;
     const changed = this.version !== this.gestureVersion;
-    if (changed) this.pushUndo(this.gestureBase);
+    if (changed) this.pushUndo(this.gestureBase, this.gestureLabel);
     this.gestureBase = undefined;
+    this.gestureLabel = undefined;
     if (changed) this.emit('state');
   }
 
@@ -170,8 +190,8 @@ export class EditorDocument {
     return !!this.gestureBase;
   }
 
-  private pushUndo(snapshot: Snapshot) {
-    this.undoStack.push({ snapshot, state: this.state });
+  private pushUndo(snapshot: Snapshot, label?: string) {
+    this.undoStack.push({ snapshot, state: this.state, label });
     if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
     this.redoStack = [];
     this.state = this.nextState++;
@@ -184,11 +204,21 @@ export class EditorDocument {
     return this.redoStack.length > 0;
   }
 
+  /** What Undo would undo (the action's label), if any. */
+  get undoLabel(): string | undefined {
+    return this.undoStack[this.undoStack.length - 1]?.label;
+  }
+
+  /** What Redo would redo (the action's label), if any. */
+  get redoLabel(): string | undefined {
+    return this.redoStack[this.redoStack.length - 1]?.label;
+  }
+
   undo() {
     this.endGesture();
     const entry = this.undoStack.pop();
     if (!entry) return;
-    this.redoStack.push({ snapshot: this.snapshot, state: this.state });
+    this.redoStack.push({ snapshot: this.snapshot, state: this.state, label: entry.label });
     this.snapshot = entry.snapshot;
     this.state = entry.state;
     this.touch();
@@ -198,7 +228,7 @@ export class EditorDocument {
   redo() {
     const entry = this.redoStack.pop();
     if (!entry) return;
-    this.undoStack.push({ snapshot: this.snapshot, state: this.state });
+    this.undoStack.push({ snapshot: this.snapshot, state: this.state, label: entry.label });
     this.snapshot = entry.snapshot;
     this.state = entry.state;
     this.touch();
@@ -337,7 +367,8 @@ export class EditorDocument {
       partId = from.partId;
     } else {
       partId = this.createPart();
-      this.createComponent(partId); // the core only builds parts in the component tree
+      const componentId = this.createComponent(partId); // the core only builds parts in the component tree
+      if (newPartDefaults.color) this.snapshot.components.get(componentId)!.color = newPartDefaults.color;
     }
     if (!this.origin) this.setOrigin(at); // the desktop settles the origin on the first nodes
     const id = newId();
@@ -371,6 +402,31 @@ export class EditorDocument {
     const fromReverse = first !== undefined && s.edges.get(first)?.from === fromNodeId;
     if (from.partId !== to.partId) this.mergePart(to.partId, from.partId, toNodeId, fromReverse);
     this.createEdge(from.partId, fromReverse ? toNodeId : fromNodeId, fromReverse ? fromNodeId : toNodeId);
+    this.touch();
+    return true;
+  }
+
+  /** Splits an edge by inserting a middle node at its midpoint (Document::breakEdge). */
+  breakEdge(edgeId: string): boolean {
+    const s = this.snapshot;
+    const edge = s.edges.get(edgeId);
+    if (!edge || this.isPartLocked(edge.partId)) return false;
+    const first = s.nodes.get(edge.from);
+    const second = s.nodes.get(edge.to);
+    if (!first || !second) return false;
+    const middleId = newId();
+    s.nodes.set(middleId, {
+      id: middleId,
+      partId: edge.partId,
+      radius: formatNumber((Number(first.radius) + Number(second.radius)) / 2),
+      x: formatNumber((Number(first.x) + Number(second.x)) / 2),
+      y: formatNumber((Number(first.y) + Number(second.y)) / 2),
+      z: formatNumber((Number(first.z) + Number(second.z)) / 2),
+    });
+    const to = edge.to;
+    edge.to = middleId;
+    const newEdgeId = newId();
+    s.edges.set(newEdgeId, { ...edge, id: newEdgeId, from: middleId, to });
     this.touch();
     return true;
   }
@@ -657,6 +713,136 @@ export class EditorDocument {
     this.touch();
   }
 
+  /**
+   * Inserts parts copied with clipboard.ts as new parts, nodes, edges and components
+   * (every id is new). Inside the same document each copied component goes right after
+   * its original; in another document (or when the original is gone) it goes to the
+   * root. With `offset` (Ctrl+V) the copies are nudged a little diagonally, scaled to
+   * their size, so they do not hide what they were copied from; without it (Ctrl+D,
+   * duplicate) they stay exactly in place. Returns the new part ids. Call inside edit()
+   * so one paste is one undo step.
+   */
+  insertCopiedParts(clip: PartsClipboard, offset = false): string[] {
+    const s = this.snapshot;
+    const partMap = new Map<string, string>();
+    const nodeMap = new Map<string, string>();
+    const copied: CopiedPart[] = [];
+    const collect = (nodes: CopiedNode[]) => {
+      for (const node of nodes) {
+        if (node.kind === 'group') collect(node.children);
+        else if (node.part?.part?.id && !partMap.has(node.part.part.id)) {
+          partMap.set(node.part.part.id, newId());
+          copied.push(node.part);
+        }
+      }
+    };
+    collect(clip.items);
+    const shift = offset ? pasteShift(copied) : { x: 0, y: 0 };
+    // new node ids, so edges can be relinked before they are written
+    const nodeIds = new Map<CopiedPart, string[]>();
+    for (const copy of copied) {
+      nodeIds.set(
+        copy,
+        copy.nodes.map((raw) => {
+          const id = newId();
+          if (raw.id) nodeMap.set(raw.id, id);
+          return id;
+        }),
+      );
+    }
+    for (const copy of copied) {
+      const newPartId = partMap.get(copy.part.id)!;
+      const part = stripInternal(copy.part);
+      part.id = newPartId;
+      s.parts.set(newPartId, part);
+      const ids = nodeIds.get(copy)!;
+      copy.nodes.forEach((raw, i) => {
+        const node = stripInternal(raw);
+        node.id = ids[i];
+        node.partId = newPartId;
+        if (shift.x || shift.y) {
+          const x = Number(node.x);
+          const y = Number(node.y);
+          if (Number.isFinite(x)) node.x = formatNumber(x + shift.x);
+          if (Number.isFinite(y)) node.y = formatNumber(y + shift.y);
+        }
+        s.nodes.set(node.id, node);
+      });
+      for (const raw of copy.edges) {
+        const from = nodeMap.get(raw.from);
+        const to = nodeMap.get(raw.to);
+        if (!from || !to) continue;
+        const edge = stripInternal(raw);
+        edge.id = newId();
+        edge.partId = newPartId;
+        edge.from = from;
+        edge.to = to;
+        s.edges.set(edge.id, edge);
+      }
+    }
+    // cut faces may point at another part: follow the copy when both were copied, keep a
+    // reference that still exists here, drop one that would dangle
+    const remapPart = (id: string | undefined): string | undefined => {
+      if (!id) return undefined;
+      return partMap.get(id) ?? (s.parts.has(id) ? id : undefined);
+    };
+    for (const copy of copied) {
+      const newPartId = partMap.get(copy.part.id)!;
+      const part = s.parts.get(newPartId)!;
+      if (part.cutFace !== undefined) {
+        const ref = remapPart(part.cutFace);
+        if (ref) part.cutFace = ref;
+        else delete part.cutFace;
+      }
+      for (const id of nodeIds.get(copy)!) {
+        const node = s.nodes.get(id)!;
+        if (node.cutFace === undefined) continue;
+        const ref = remapPart(node.cutFace);
+        if (ref) node.cutFace = ref;
+        else delete node.cutFace;
+      }
+    }
+    // the first node settles the origin of an empty document (as addNode does)
+    if (!this.origin) {
+      const newPartId = partMap.get(copied[0]?.part.id ?? '');
+      const node = newPartId ? [...s.nodes.values()].find((n) => n.partId === newPartId) : undefined;
+      if (node) this.setOrigin({ x: Number(node.x), y: Number(node.y), z: Number(node.z) });
+    }
+    // components: same group structure, inserted after the originals where they exist
+    const addComponent = (attrs: Attrs, partId: string | undefined, parentId: string, after?: string): string => {
+      const id = newId();
+      const component = stripInternal(attrs);
+      for (const key of ['id', 'linkData', 'linkDataType', 'children']) delete component[key];
+      Object.assign(component, { id, children: '' });
+      if (partId) Object.assign(component, { linkData: partId, linkDataType: 'partId' });
+      s.components.set(id, component);
+      const parent = parentId ? s.components.get(parentId) : s.rootComponent;
+      const target = parent ?? s.rootComponent;
+      const children = splitIds(target.children);
+      const at = after ? children.indexOf(after) : -1;
+      if (at >= 0) children.splice(at + 1, 0, id);
+      else children.push(id);
+      target.children = children.join(',');
+      return id;
+    };
+    const insertNode = (node: CopiedNode, parentId: string, after?: string): void => {
+      if (node.kind === 'group') {
+        const id = addComponent(node.component ?? {}, undefined, parentId, after);
+        for (const child of node.children ?? []) insertNode(child, id);
+      } else {
+        addComponent(node.part.component ?? {}, partMap.get(node.part.part.id), parentId, after);
+      }
+    };
+    for (const item of clip.items) {
+      const oldId = item.kind === 'group' ? item.component?.id : item.part?.component?.id;
+      const oldParent = oldId ? this.parentOfComponent(oldId) : undefined;
+      if (oldId && oldParent !== undefined) insertNode(item, oldParent, oldId);
+      else insertNode(item, '');
+    }
+    this.touch();
+    return [...partMap.values()];
+  }
+
   // -------------------------------------------------------------------------------
   // Internals
 
@@ -669,7 +855,7 @@ export class EditorDocument {
           chamfered: 'false',
           disabled: 'false',
           locked: 'false',
-          rounded: 'false',
+          rounded: 'true', // new parts start with Round ends on
           subdived: 'false',
           visible: 'true',
           xMirrored: 'false',
@@ -806,4 +992,45 @@ function assign(target: Record<string, string>, attrs: Record<string, string | u
     if (v === undefined) delete target[k];
     else target[k] = v;
   }
+}
+
+/** A copy of `attrs` without the core's internal "__" attributes (__dirty, ...). */
+function stripInternal(attrs: Attrs): Attrs {
+  const out: Attrs = {};
+  for (const [key, value] of Object.entries(attrs)) if (!key.startsWith('__')) out[key] = value;
+  return out;
+}
+
+/**
+ * How far a pasted copy moves away from the original: about 15% of its size (the
+ * largest bounding-box span), and at least a bit more than the largest node radius.
+ */
+function pasteShift(copies: CopiedPart[]): { x: number; y: number } {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let radius = 0;
+  for (const copy of copies) {
+    for (const node of copy.nodes) {
+      const x = Number(node.x);
+      const y = Number(node.y);
+      const z = Number(node.z);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+      minZ = Math.min(minZ, z);
+      maxZ = Math.max(maxZ, z);
+      const r = Number(node.radius);
+      if (Number.isFinite(r)) radius = Math.max(radius, r);
+    }
+  }
+  if (minX === Infinity) return { x: 0, y: 0 };
+  const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
+  const d = Math.max(span * 0.15, radius * 1.2, 0.05);
+  return { x: d, y: d };
 }

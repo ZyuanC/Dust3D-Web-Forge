@@ -1,155 +1,149 @@
-# Dust3D Web
+# Dust3D Web Forge
 
-A browser version of [Dust3D](https://github.com/huxingyi/dust3d) (MIT). The upstream C++
-core (`vendor/dust3d/dust3d`, no Qt) is compiled to multithreaded WebAssembly. The UI is
-new: Vue 3, TypeScript and Three.js.
+A customized, AI-refined edition of **Dust3D Web** — the browser-based 3D modelling tool built on
+[Dust3D](https://github.com/huxingyi/dust3d) — with a reworked interface and extra workflow features.
 
+## Credits and lineage
+
+Dust3D Web Forge is **not** an official Dust3D project. It is a community custom version that stands
+on two open-source projects, both released under the MIT licence:
+
+- **[Dust3D](https://github.com/huxingyi/dust3d)** — the C++ modelling, texturing, rigging and
+  animation core (plus the agent modelling toolkit). Copyright (c) the Dust3D Project, MIT.
+  Its source is vendored in [`vendor/dust3d`](vendor/dust3d) as a git submodule and compiled to
+  WebAssembly; it keeps its own [MIT licence](vendor/dust3d/LICENSE).
+- **[Dust3D Web](https://github.com/tarwin/dust3d-web)** — the browser port and its Vue 3 /
+  TypeScript / Three.js editor, by Tarwin Stroh-Spijer, MIT. **This project is a modified version
+  of that codebase**; its original copyright notice is kept in [LICENSE](LICENSE).
+
+The upstream repositories are left untouched. Everything new, changed or fixed here lives only in
+this repository, and the original projects are not responsible for it in any way.
+
+## What is different from Dust3D Web
+
+The web UI and some features were modified with **AI assistance** (AI-assisted coding) to
+customise the editor and smooth out everyday workflows:
+
+- **File name and saving** — click the file name in the top bar (left of *Agent*) to rename it;
+  *Save* and *Export .glb* append a readable local timestamp, e.g.
+  `my model_2026-12-31_15-23-56-053.ds3` / `.glb`, so downloads never overwrite each other.
+- **Copy, paste, duplicate parts** — `Ctrl+C` / `Ctrl+V` / `Ctrl+D` (`⌘` on macOS). `Ctrl+V`
+  offsets the pasted copy a little, `Ctrl+D` duplicates in place; copied parts work across tabs
+  and documents, keep groups, and reference images / models are carried along.
+- **Small hints** — pressing a part shortcut (H, L, M, B, U, C, J, `Ctrl+C`, `Ctrl+D`) with nothing
+  selected now shows a small toast at the top centre instead of doing nothing silently.
+- **Undo / redo with labels** — the Undo and Redo tooltips name the action they will undo/redo
+  (e.g. *Undo: Duplicate parts (⌘Z)*).
+- **Parts filter** — a search box under the Parts toolbar; `Ctrl+F` focuses it, `Esc` clears it.
+  Works in list and grid views; drag-and-drop is disabled while filtering.
+- **One editor per browser** — opening a second tab shows a holding page instead of starting a
+  second engine, so two tabs can't fight over autosave. From there you can jump to the existing
+  tab or take over in the current one (the old tab flushes its autosave first).
+- **Double-click a node** in the 2D view to select its whole part.
+- **Autosave / reload** — the open document (including assets) is kept in IndexedDB and restored
+  after a refresh, with no "discard changes?" prompt.
+- **Interface polish** — brighter theme, larger base font, finer scroll zoom, default colour and
+  hex colour paste in a small Settings dialog, "Combine" as a radio group, collapsed property
+  sections by default, parts list show/hide-all, and some shortcut fixes.
+- **New part defaults** — Round ends and Extra rings on; Texture off by default.
+- **Performance** — sliders coalesce input per animation frame; incremental regeneration no longer
+  clones the snapshot; the 3D overlay reuses its buffers and node handles.
+- **Windows fixes in `tools/`** — path handling now uses `fileURLToPath`, so `pnpm fetch:models`
+  and the test scripts work on Windows (no more `C:\C:\...` paths).
+
+The modelling core, WASM engine, texturing, rigging, animations, MCP server and example models
+are from upstream Dust3D / Dust3D Web.
+
+## Requirements
+
+- [Node.js](https://nodejs.org) 22 LTS or newer and [pnpm](https://pnpm.io) 11
+  (`corepack enable` picks up the version pinned in `package.json`)
+- A browser with WebAssembly threads (any current Chrome, Edge, Firefox or Safari) and
+  cross-origin isolation — `pnpm dev` / `pnpm preview` already send the required headers
+- Only for **rebuilding the WASM engine**: Emscripten SDK, CMake, Ninja (and `bash` on Windows —
+  see [Rebuilding the engine on Windows](#rebuilding-the-engine-on-windows))
+
+A prebuilt engine is committed under `public/engine/`, so you can run and develop the web UI
+without installing Emscripten.
+
+## Quick start
+
+```sh
+git clone https://github.com/ZyuanC/Dust3D-Web-Forge.git
+cd Dust3D-Web-Forge
+pnpm install
+pnpm dev            # http://localhost:5173
 ```
-page (app/controller.ts)           ── snapshot XML ──▶  engine worker (engine.worker.ts)
-  owns the document                ◀── mesh buffers ──    WASM runtime thread
-                                                            └─ generation pthread (engine.cc)
-                                                                 └─ core's std::threads (worker pool)
+
+`git submodule update --init` is only needed to rebuild the engine or run the Node tests.
+Press <kbd>?</kbd> in the app for the mouse and keyboard controls.
+
+### Build and preview
+
+```sh
+pnpm build          # type check + production bundle in dist/
+pnpm preview        # serve dist/ at http://localhost:4173 with COOP/COEP headers
+pnpm typecheck      # TypeScript and Vue components
 ```
 
-| Path | What |
-| --- | --- |
-| `src/document/snapshot.ts` | The document as the core sees it (string attribute maps), XML read/write matching `snapshot_xml.cc` byte for byte |
-| `src/document/document.ts` | Editing: add/connect/move/resize/delete nodes, part merge and split, part flags, undo/redo, .ds3 save |
-| `src/document/dirty.ts` | Diffs each snapshot against the last generated one to set `__dirty`, so only changed parts rebuild |
-| `src/editor/skeleton-view.ts` | The 2D skeleton editor (front and side profiles on one canvas) |
-| `src/app/store.ts` | The UI's shared state, the open document, and the selection |
-| `src/app/controller.ts` | Generation, texturing, rigging, animation previews, open/save/export, reference image, keyboard |
-| `src/App.vue`, `src/components/` | The UI. The 2D editor, 3D view and previews stay plain classes, mounted into the components |
-| `src/components/PartsTree.vue` | Component tree as a list or grid: select (⇧ range, ⌘ toggle), drag to reorder or nest, group, ungroup, rename, colour, visibility (⌘/⌥-click the eye to solo), lock |
-| `src/editor/part-options-model.ts` | Properties of the selected part or group, as data for `PartOptions.vue`: the desktop's options per role (cut face, deform, material, paint, hair, imported model, texture image, ornament, shading, equipment slot, stitching, wrap), and the shared ones for several parts |
-| `src/editor/thumbnails.ts` | Part and group thumbnails from the core's per-component preview meshes |
-| `src/editor/bone-views.ts` | The Rig tab's Template and Skinned previews (the desktop's bone panel) |
-| `src/splitter.ts` | Resizable panes (sizes remembered) |
-| `src/editor/scene-edit.ts` | Editing in the 3D view: click to select a part, drag node handles |
-| `src/engine/` | Worker hosting the WASM engine, and the page-side client |
-| `src/document/assets.ts` | The .ds3 assets the engine needs: imported models (.glb) and images |
-| `engine/` | CMake build of the upstream core and `engine.cc` (the WASM API) |
-| `engine/src/texture.cc`, `imported.cc` | Texturing and imported models: the desktop app's `uv_map_generator.cc` and `glb_reader.cc`, compiled unmodified |
-| `engine/src/rig.cc` | Rig templates, rigging (after texturing, as the desktop does) and the animation catalog |
-| `src/components/RigPanel.vue`, `AnimationPanel.vue` | The Rig tab (rig type, bone tree, edge assignment) and the Animation tab (animations and their parameters) |
-| `engine/qtshim/` | Header-only stand-in for the bit of Qt those two files use (`QImage`, `QPainter`, `QColor`, …) |
+Any static host works for `dist/`, as long as it sends
+`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
+(`public/_headers` does this on Netlify; GitHub Pages cannot set headers, so it won't run there).
 
-## Setup
+### Test models (optional)
+
+```sh
+pnpm fetch:models   # downloads the upstream Dust3D test models into public/models (git-ignored)
+pnpm test           # snapshot round trips, model generation, incremental cache, textures, rigs, agent
+```
+
+Browser smoke tests for the customised features live in [`evidence/`](evidence/); they need a running
+`pnpm preview` and a Chromium instance with remote debugging (see each script's header).
+
+### Rebuilding the engine
 
 ```sh
 git submodule update --init
-pnpm install
-pnpm build:engine         # needs emsdk (https://emscripten.org), e.g. ~/emsdk
-pnpm fetch:models         # test models into public/models (reference photos as JPEG; --original keeps them as upstream)
-pnpm dev                  # http://localhost:5173
-pnpm typecheck            # TypeScript and the .vue components (vue-tsc, on TypeScript 6; see tools/vue-tsc.mjs)
-pnpm test                 # all of the below
-pnpm test:snapshot        # XML and .ds3 round trips are lossless
-pnpm test:models          # every test model generates (Node build of the engine)
-pnpm test:incremental     # edits regenerated from the cache match a cold rebuild
-pnpm test:textures        # every test model UV-maps and textures (--png DIR writes the atlases)
-pnpm test:rig             # every rigged test model rigs and plays all its animations
+pnpm build:engine   # public/engine (browser) + build/engine/node (tests)
 ```
 
-Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the desktop app).
+The engine is the upstream Dust3D C++ core compiled to multithreaded WebAssembly with Emscripten.
 
-## Deploying to Netlify
+### Rebuilding the engine on Windows
 
-The site is built locally and uploaded as-is: Netlify runs no build, so it never needs
-Emscripten. One-time setup: `pnpm netlify login`, then `pnpm netlify link` (existing
-site) or `pnpm netlify sites:create`. After that:
+`pnpm build:engine` is the only step that needs a Unix-like environment. On a clean Windows
+machine these are the problems people hit, in order, and how to solve them:
 
-```
-pnpm build:engine   # only when the engine changed
-pnpm deploy:prod    # builds dist/ and publishes it to production
-pnpm deploy:draft   # same, to a preview URL instead
-```
+1. **`'bash' is not recognized as an internal or external command`** — the script is a bash script.
+   Install [Git for Windows](https://git-scm.com/download/win) and run the commands inside **Git
+   Bash** (or add `C:\Program Files\Git\bin` to `PATH` and reopen the terminal).
+2. **`emcc not found: install/activate emsdk first`** — install the Emscripten SDK:
+   ```sh
+   git clone https://github.com/emscripten-core/emsdk.git
+   cd emsdk
+   ./emsdk install latest
+   ./emsdk activate latest
+   source ./emsdk_env.sh        # run in every new Git Bash window before building
+   ```
+   `emcc --version` should print a version. (In CMD/PowerShell use `emsdk_env.bat` instead.)
+3. **`emcmake: cmake executable not found on PATH`** — install CMake, e.g.
+   `winget install Kitware.CMake`, then reopen the terminal.
+4. **`emcmake: no compatible cmake generator found`** — install Ninja, e.g.
+   `winget install Ninja-build.Ninja`, then reopen the terminal.
+5. **`pnpm fetch:models` fails with `ENOENT ... mkdir 'C:\C:\Users\...'`** — caused by building
+   paths from `new URL(...).pathname` on Windows. Fixed in this repository (`fileURLToPath` in
+   `tools/`); when merging upstream code, keep that fix.
 
-`public/_headers` ships into `dist/` and sets the cross-origin isolation headers.
+## Optional: Agent (MCP) link
 
-## Things to know
-
-- **Cross-origin isolation is required.** WASM threads need `SharedArrayBuffer`, so the page
-  must be served with `Cross-Origin-Opener-Policy: same-origin` and
-  `Cross-Origin-Embedder-Policy: require-corp`. Vite sets these for dev and preview; set them
-  on any production host too. `public/_headers` handles Netlify; Vercel and Cloudflare can do
-  the same; GitHub Pages can't.
-- **Never block the engine worker's main thread.** The core spawns nested `std::thread`s. When
-  the pre-made pool runs dry, Emscripten creates new Workers from that thread. Generation
-  therefore runs on its own pthread, and calls from JS into the engine must not take the
-  generation mutex (settings go through atomics).
-- **Incremental regeneration.** The engine keeps upstream's `GeneratedCacheContext` across
-  calls. Mark changed parts and components with `__dirty="true"` in the snapshot. Pass
-  `resetCache` when the document is replaced.
-- **Textures come from the desktop's own code.** UV mapping and texture baking live in the
-  Qt application layer upstream (`application/sources/uv_map_generator.cc`), not the core. The
-  engine compiles that file, and the `.glb` reader for imported models, unmodified against
-  `engine/qtshim`, which implements only the Qt they call. Anything new upstream fails to
-  compile rather than misbehaving. The engine has no image codecs: JS decodes PNGs (with
-  `createImageBitmap` in the worker) and registers the pixels, and `QImage::fromData` looks
-  them up by their encoded bytes. Texturing runs on its own pthread once edits pause; the
-  vertex-coloured mesh shows meanwhile.
-- **Rigging and animation are the core's.** After texturing, the engine rigs the UV-mapped
-  object when the canvas names a `rigType` (`RigGenerator`, with the templates from
-  `application/resources/rig_*.xml`), and generates clips with `AnimationGenerator`. The
-  parameter ranges come from the desktop's `animation_parameter_table.h`. The viewer builds a
-  Three.js skeleton from the rest-world and inverse-bind matrices, and clips from per-frame
-  bone world matrices. Rigging stands the model on y = 0; the preview offsets it back so it
-  doesn't jump, and the .glb export keeps it grounded, as the desktop's does.
-- **The reference image is the desktop's `canvas.png`.** It fills x 0..width/height and
-  y 0..1 in canvas units, as the desktop's turnaround image does, so models made there line
-  up. Any image the browser can read is stored as PNG. Setting it marks the document
-  modified, but it is not an undo step (nor is it on the desktop).
-- **Part and group options follow the desktop's.** `part-options-model.ts` mirrors
-  `component_property_widget.cc`: the same sections for the same roles, ranges and
-  defaults. A value equal to the core's default is removed rather than written.
-- **3D picking uses the skeleton.** Upstream no longer reports which node each triangle came
-  from, so a click on the mesh selects the part whose bone (an edge as a capsule of its
-  nodes' radii) lies nearest the point hit.
-- **The engine silences std::cout and std::cerr** (unless built with `-DDUST3D_LOG=ON`).
-  Third-party code behind wraps writes progress there directly, and every line would be
-  proxied from its pthread to the runtime thread.
-- **Reference images can be JPEG.** The `.ds3` entry is always `canvas.png`, as the desktop
-  names it, but the bytes may be a JPEG: the editor keeps a JPEG or PNG as loaded and stores
-  other formats as JPEG when opaque. The example models' photos are re-encoded the same way
-  (`tools/shrink-references.ts`, with a small baseline encoder in `tools/jpeg.ts`), 16 MB → 3.3 MB.
-- **Thumbnails come from the core.** Each generation returns the preview mesh of every
-  component it rebuilt (`MeshGenerator::generatedComponentPreviews`, what the desktop
-  renders its part grid from), so an edit re-renders only the thumbnails it changed.
-- **Two layouts.** Side by side (the default), or the desktop's overlay with the skeleton
-  over the 3D view (Alt hands the pointer to the 3D view). The X/Y/Z and radius locks act
-  in the document's move and resize operations, so they hold in every view.
-- **Upstream is untouched.** Portability fixes live in `engine/CMakeLists.txt` (a force-included
-  `<iterator>`, and `engine/src/quiet_debug.h` to silence the core's `std::cout` logging;
-  `-DDUST3D_LOG=ON` brings it back).
-
-## Agents (MCP)
-
-An AI agent (Claude Code, or any MCP client) can build models here through the
-[`dust3d-web-mcp`](mcp/) server: it writes a JSON spec of parts, the open tab compiles and
-generates it, and the agent gets views, seam scores and checks back, tunes the joins,
-and exports .glb or .ds3. Every agent change is one undo step in the editor.
-
-```sh
-claude mcp add dust3d-web -- npx -y dust3d-web-mcp
-```
-
-Then turn on **Agent** (top right) in the app, or let the agent call `open_editor`. The
-link is off unless you turn it on, and the server only listens on `127.0.0.1`.
-
-- `src/agent/spec/`: the spec format (parse, compile to a snapshot, decompile any document
-  back to a spec losslessly, variants, lint): a TypeScript port of upstream Dust3D's
-  `tools/agent_modeling` (MIT), which upstream has since removed.
-- `src/agent/seams.ts`, `tune.ts`, `metrics.ts`, `render.ts`: seam scoring and tuning,
-  mesh/rig/clip checks, offscreen renders. Seam reports come from probe generations
-  (`d3_probe`: a full rebuild in a cache of its own, so the live cache is untouched).
-- `src/agent/tools.ts`, `link.ts`: the tool handlers and the tab's WebSocket link.
-- `mcp/`: the server (stdio MCP and a local WebSocket bridge), the guide and examples.
-  `pnpm --dir mcp install && pnpm --dir mcp build`; publish from `mcp/`.
-- `pnpm test:agent`: every test model round-trips (document → spec → document gives the
-  same mesh), every example builds and scores, and the tuner improves a bad model.
+The upstream MCP server is kept in [`mcp/`](mcp/): an AI agent can build, check, tune and export
+models in an open editor tab. It is optional and off unless you turn on **Agent** in the app. See
+[`mcp/README.md`](mcp/README.md) for setup.
 
 ## Licence
 
-MIT, the same as upstream Dust3D: see [LICENSE](LICENSE). Dust3D itself (`vendor/dust3d`) keeps
-its own [MIT licence](vendor/dust3d/LICENSE).
+MIT — the same licence as both upstream projects. See [LICENSE](LICENSE): the original Dust3D Web
+copyright notice (Tarwin Stroh-Spijer) is retained, and the modifications in this repository are
+released under the same MIT terms. The vendored Dust3D core keeps its own
+[MIT licence](vendor/dust3d/LICENSE), as does [`mcp/`](mcp/LICENSE). All copyright notices must be
+kept when this project is copied, modified or redistributed.

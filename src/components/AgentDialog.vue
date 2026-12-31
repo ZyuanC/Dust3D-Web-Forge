@@ -107,7 +107,8 @@ const statusText = computed(() => {
       The agent's model format, guide and examples are adapted from
       <a href="https://github.com/huxingyi/dust3d" target="_blank" rel="noopener">Dust3D</a>'s agent modelling toolkit (MIT).
       Server source:
-      <a href="https://github.com/tarwin/dust3d-web/tree/main/mcp" target="_blank" rel="noopener">dust3d-web/mcp</a>.
+      <a href="https://github.com/ZyuanC/Dust3D-Web-Forge/tree/main/mcp" target="_blank" rel="noopener">Dust3D-Web-Forge/mcp</a>
+      (based on <a href="https://github.com/tarwin/dust3d-web/tree/main/mcp" target="_blank" rel="noopener">dust3d-web/mcp</a>, MIT).
     </p>
     <form method="dialog"><button autofocus>Close</button></form>
   </dialog>

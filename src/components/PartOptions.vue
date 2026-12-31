@@ -4,6 +4,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { optionSections, type Row } from '../editor/part-options-model.ts';
 import { doc, docRef, optionsTarget, partName, partNumbers, renameGroup, renamePart, setStatus } from '../app/store.ts';
+import { parseHexColor } from '../hex-color.ts';
 import OptionSlider from './OptionSlider.vue';
 
 const target = computed(() => optionsTarget());
@@ -36,14 +37,23 @@ function titleKey(e: KeyboardEvent) {
 
 const sections = computed(() => (target.value ? optionSections(doc(), target.value, setStatus) : []));
 
-/** Sections the user closed, by title. */
-const closed = reactive(new Set<string>(JSON.parse(localStorage.getItem('dust3d.closedSections') ?? '[]')));
+/** Sections the property panel starts closed with; the user's open/closed choices are kept. */
+const CLOSED_BY_DEFAULT = ['Material', 'Texture', 'Ornament', 'Shading', 'Equipment'];
+function storedClosedSections(): string[] | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem('dust3d.collapsedSections') ?? 'null');
+    return Array.isArray(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const closed = reactive(new Set<string>(storedClosedSections() ?? CLOSED_BY_DEFAULT));
 function toggled(title: string, e: Event) {
   const open = (e.target as HTMLDetailsElement).open;
   if (open === !closed.has(title)) return;
   if (open) closed.delete(title);
   else closed.add(title);
-  localStorage.setItem('dust3d.closedSections', JSON.stringify([...closed]));
+  localStorage.setItem('dust3d.collapsedSections', JSON.stringify([...closed]));
 }
 
 // texture image previews, as object URLs (released when the image changes)
@@ -65,8 +75,57 @@ onBeforeUnmount(() => urls.forEach((url) => URL.revokeObjectURL(url)));
 function colorInput(row: Extract<Row, { kind: 'color' }>, e: Event) {
   const hex = (e.target as HTMLInputElement).value;
   const d = docRef.value;
-  d.beginGesture();
-  d.edit(() => row.write(hex));
+  d.beginGesture('Change colour');
+  d.edit(() => row.write(hex), 'Change colour');
+}
+
+type ColorRow = Extract<Row, { kind: 'color' }>;
+
+function applyHexColor(row: ColorRow, hex: string) {
+  if (hex === row.value.toLowerCase() && !row.auto?.on) return;
+  docRef.value.edit(() => row.write(hex), 'Change colour');
+}
+
+function focusHexColor(e: FocusEvent) {
+  const input = e.target as HTMLInputElement;
+  input.dataset.initial = input.value;
+  delete input.dataset.applied;
+}
+
+/** Applies the typed hex on Enter/blur; an invalid value reverts to the current colour. */
+function commitHexColor(row: ColorRow, e: Event) {
+  const input = e.target as HTMLInputElement;
+  const hex = parseHexColor(input.value);
+  if (!hex) {
+    input.value = row.value;
+    return;
+  }
+  input.value = hex;
+  if (input.dataset.applied === hex) {
+    delete input.dataset.applied;
+    return; // already applied on paste
+  }
+  applyHexColor(row, hex);
+}
+
+function pasteHexColor(row: ColorRow, e: ClipboardEvent) {
+  const hex = parseHexColor(e.clipboardData?.getData('text') ?? '');
+  if (!hex) return; // an ordinary paste: the text stays editable
+  e.preventDefault();
+  const input = e.target as HTMLInputElement;
+  input.value = hex;
+  input.dataset.applied = hex;
+  applyHexColor(row, hex);
+}
+
+function hexColorKey(e: KeyboardEvent) {
+  const input = e.target as HTMLInputElement;
+  if (e.key === 'Enter') {
+    input.blur(); // the change event applies the value
+  } else if (e.key === 'Escape') {
+    input.value = input.dataset.initial ?? input.value;
+    input.blur();
+  }
 }
 
 function cutFacePolygon(points: [number, number][]) {
@@ -121,11 +180,33 @@ function cutFacePolygon(points: [number, number][]) {
             <button v-for="flag in row.flags" :key="flag.key" type="button" class="flag" :class="{ on: flag.on }" :title="flag.tip" :aria-pressed="flag.on" @click="flag.toggle()">{{ flag.label }}</button>
           </div>
 
+          <div v-else-if="row.kind === 'choice'" class="choice-row" :title="row.tip">
+            <label>{{ row.label }}</label>
+            <div class="part-flags" role="radiogroup" :aria-label="row.label">
+              <button v-for="option in row.options" :key="option.value" type="button" role="radio" class="flag" :class="{ on: option.on }" :aria-checked="option.on" :title="option.tip" @click="option.select()">{{ option.label }}</button>
+            </div>
+          </div>
+
           <p v-else-if="row.kind === 'hint'" class="rig-hint">{{ row.text }}</p>
 
           <div v-else-if="row.kind === 'color'" class="rig-row" :title="row.tip">
             <label>{{ row.label }}</label>
             <input type="color" class="swatch" :class="{ auto: row.auto?.on }" :value="row.value" :title="row.tip" @input="colorInput(row, $event)" @change="docRef.endGesture()" />
+            <input
+              class="hex-input"
+              type="text"
+              :value="row.value"
+              maxlength="40"
+              spellcheck="false"
+              autocomplete="off"
+              aria-label="Hex colour"
+              placeholder="#rrggbb"
+              title="Paste or type a hex colour (#rrggbb), then press Enter"
+              @focus="focusHexColor"
+              @keydown.stop="hexColorKey($event)"
+              @paste="pasteHexColor(row, $event)"
+              @change="commitHexColor(row, $event)"
+            />
             <button v-if="row.auto" type="button" class="flag" :class="{ on: row.auto.on }" title="Automatic colour" @click="row.auto.set()">Auto</button>
           </div>
 

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { pickFile } from './files.ts';
 import { splitter } from './splitter.ts';
-import { doc, docRef, state } from './app/store.ts';
-import { chooseFile, exportGlb, newDocument, openExample, removeReference, save, setMode, setReferenceFrom, start, toggleLock } from './app/controller.ts';
+import { doc, docRef, selectedEdgeIds, selectedPartIds, state } from './app/store.ts';
+import { chooseFile, exportGlb, newDocument, removeReference, renameDocument, save, setMode, setReferenceFrom, skeletonDelete, skeletonSplit, start, toggleLock } from './app/controller.ts';
 import AgentDialog from './components/AgentDialog.vue';
 import HelpDialog from './components/HelpDialog.vue';
+import SettingsDialog from './components/SettingsDialog.vue';
 import SidePanel from './components/SidePanel.vue';
 
 const workspace = ref<HTMLElement>();
@@ -20,6 +21,27 @@ const skeletonWidth = ref<number>();
 const partsWidth = ref<number>();
 
 const title = computed(() => `${doc().name}${doc().modified ? ' •' : ''}`);
+
+// Inline rename of the file (click the title in the bar).
+const renaming = ref(false);
+const renameDraft = ref('');
+const renameInput = ref<HTMLInputElement>();
+function beginRename() {
+  renameDraft.value = doc().name.replace(/\.ds3$/i, '');
+  renaming.value = true;
+  void nextTick(() => {
+    renameInput.value?.focus();
+    renameInput.value?.select();
+  });
+}
+function commitRename() {
+  if (!renaming.value) return;
+  renaming.value = false;
+  renameDocument(renameDraft.value);
+}
+function cancelRename() {
+  renaming.value = false;
+}
 const locks = [
   ['x', 'X', 'Lock X: moving nodes leaves their x alone (X)'],
   ['y', 'Y', 'Lock Y: moving nodes leaves their y alone (Y)'],
@@ -57,7 +79,7 @@ onMounted(() => {
 
 <template>
   <header class="bar">
-    <span class="brand">Dust3D <em>web</em></span>
+    <span class="brand" title="Dust3D Web Forge — a customized edition of Dust3D Web">Dust3D <em>Forge</em></span>
     <div class="group" role="group" aria-label="File">
       <button type="button" title="New document" @click="newDocument">New</button>
       <button type="button" title="Open a .ds3 file (⌘O)" @click="chooseFile">Open…</button>
@@ -65,21 +87,26 @@ onMounted(() => {
       <button type="button" title="Download the mesh as glTF binary (.glb)" @click="exportGlb()">Export .glb</button>
     </div>
     <div class="group" role="group" aria-label="History">
-      <button type="button" title="Undo (⌘Z)" :disabled="!doc().canUndo" @click="docRef.undo()">Undo</button>
-      <button type="button" title="Redo (⇧⌘Z)" :disabled="!doc().canRedo" @click="docRef.redo()">Redo</button>
+      <button type="button" :title="doc().undoLabel ? `Undo: ${doc().undoLabel} (⌘Z)` : 'Undo (⌘Z)'" :disabled="!doc().canUndo" @click="docRef.undo()">Undo</button>
+      <button type="button" :title="doc().redoLabel ? `Redo: ${doc().redoLabel} (⇧⌘Z)` : 'Redo (⇧⌘Z)'" :disabled="!doc().canRedo" @click="docRef.redo()">Redo</button>
     </div>
-    <label class="field">
-      <span>Example</span>
-      <select :value="state.example" @change="openExample(($event.target as HTMLSelectElement).value)">
-        <option v-if="!state.examples.length" value="">Loading…</option>
-        <template v-else>
-          <option value="">Choose…</option>
-          <option v-for="path in state.examples" :key="path" :value="path">{{ path.replace(/\.ds3$/, '') }}</option>
-        </template>
-      </select>
-    </label>
+    <button type="button" title="Settings" aria-haspopup="dialog" @click="state.settingsOpen = true">Settings</button>
     <span class="spacer" />
-    <span class="doc-title">{{ title }}</span>
+    <input
+      v-if="renaming"
+      ref="renameInput"
+      v-model="renameDraft"
+      class="doc-title-edit"
+      type="text"
+      aria-label="File name"
+      spellcheck="false"
+      autocomplete="off"
+      maxlength="80"
+      @keydown.enter.prevent="commitRename"
+      @keydown.esc.prevent="cancelRename"
+      @blur="commitRename"
+    />
+    <button v-else type="button" class="doc-title" title="Click to rename (Save adds a timestamp after this name)" @click="beginRename">{{ title }}</button>
     <button
       type="button"
       class="agent-toggle"
@@ -164,8 +191,17 @@ onMounted(() => {
     <aside ref="partsPane" class="pane parts-pane" aria-label="Parts and rig">
       <SidePanel />
     </aside>
+    <div v-if="state.toast" class="toast" role="status" aria-live="polite">{{ state.toast }}</div>
   </main>
 
+  <Teleport to="body">
+    <div v-if="state.skeletonMenu" class="context-menu" role="menu" :style="{ left: `${state.skeletonMenu.x}px`, top: `${state.skeletonMenu.y}px` }">
+      <button type="button" role="menuitem" title="Switch to Add mode (A)" @click="setMode('add')">Add…</button>
+      <button type="button" role="menuitem" :disabled="!selectedEdgeIds().length" title="Split the selected edge by inserting a middle node" @click="skeletonSplit">Split</button>
+      <button type="button" role="menuitem" :disabled="!selectedEdgeIds().length && !selectedPartIds().length" title="Delete the selected nodes and edges (Del)" @click="skeletonDelete">Delete</button>
+    </div>
+  </Teleport>
   <HelpDialog />
   <AgentDialog />
+  <SettingsDialog />
 </template>

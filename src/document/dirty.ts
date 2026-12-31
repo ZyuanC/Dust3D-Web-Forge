@@ -6,7 +6,7 @@
 // component tree itself). Diffing instead of flagging inside each edit means every
 // change — including undo, redo and edits from code — is covered the same way.
 
-import { type Attrs, type Snapshot, cloneSnapshot, serializeSnapshotXml } from './snapshot.ts';
+import { type Attrs, type Snapshot, serializeSnapshotXml } from './snapshot.ts';
 
 interface Signatures {
   canvas: string;
@@ -62,12 +62,14 @@ export class DirtyTracker {
     const next = signatures(snapshot);
     const prev = this.last;
     const all = !prev || prev.canvas !== next.canvas;
-    const marked = cloneSnapshot(snapshot);
-    for (const [id, part] of marked.parts) part.__dirty = all || prev!.parts.get(id) !== next.parts.get(id) ? 'true' : 'false';
-    for (const [id, component] of marked.components)
-      component.__dirty = all || prev!.components.get(id) !== next.components.get(id) ? 'true' : 'false';
+    const dirtyParts = new Map<string, boolean>();
+    for (const id of snapshot.parts.keys()) dirtyParts.set(id, !!all || prev!.parts.get(id) !== next.parts.get(id));
+    const dirtyComponents = new Map<string, boolean>();
+    for (const id of snapshot.components.keys()) dirtyComponents.set(id, !!all || prev!.components.get(id) !== next.components.get(id));
     const rootDirty = all || prev!.root !== next.root;
     this.last = next;
-    return { xml: serializeSnapshotXml(marked, { includeInternal: true }), rootDirty };
+    // (the flags are written into the XML directly; cloning the whole snapshot only to
+    // attach them cost a copy of every node and edge on each generation)
+    return { xml: serializeSnapshotXml(snapshot, { includeInternal: true, dirty: { parts: dirtyParts, components: dirtyComponents } }), rootDirty };
   }
 }

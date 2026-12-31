@@ -6,7 +6,7 @@
   "license": "MIT",
   "author": "Tarwin Stroh-Spijer",
   "homepage": "https://dust3d.tarwin.art",
-  "repository": { "type": "git", "url": "git+https://github.com/tarwin/dust3d-web.git", "directory": "mcp" },
+  "repository": { "type": "git", "url": "git+https://github.com/ZyuanC/Dust3D-Web-Forge.git", "directory": "mcp" },
   "type": "module",
   "bin": { "dust3d-web-mcp": "dist/dust3d-web-mcp.js" },
   "files": ["dist", "guide", "examples", "README.md", "LICENSE"],

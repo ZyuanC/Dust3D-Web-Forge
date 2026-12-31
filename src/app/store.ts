@@ -3,7 +3,8 @@
 // them through revision counters that the controller bumps when they change.
 
 import { reactive, shallowRef } from 'vue';
-import { EditorDocument, editLocks } from '../document/document.ts';
+import { EditorDocument, editLocks, newPartDefaults } from '../document/document.ts';
+import { parseHexColor, toArgbColor } from '../hex-color.ts';
 import type { SceneEditor } from '../editor/scene-edit.ts';
 import type { EditMode, SkeletonView } from '../editor/skeleton-view.ts';
 import { Thumbnails } from '../editor/thumbnails.ts';
@@ -25,26 +26,33 @@ export const state = reactive({
   statusWarn: false,
   stats: { triangles: '–', engine: '–', roundTrip: '–', texture: '–', threads: '–' },
 
-  mode: 'select' as EditMode,
+  mode: (localStorage.getItem('dust3d.mode') === 'add' ? 'add' : 'select') as EditMode,
   /** the desktop's X/Y/Z and radius locks (document.ts reads the same object) */
   locks: editLocks,
-  wireframe: true,
+  wireframe: localStorage.getItem('dust3d.wireframe') !== '0',
   wireframeWidth: Number(localStorage.getItem('dust3d.wireframeWidth')) || 1.5,
-  texture: true,
-  bones: false,
+  texture: localStorage.getItem('dust3d.texture') === '1',
+  bones: localStorage.getItem('dust3d.bones') === '1',
   overlay: localStorage.getItem('dust3d.layout') === 'overlay',
   /** Alt held in the overlay layout: the pointer goes to the 3D view */
   orbit: false,
   sideTab: (['Rig', 'Animation'].includes(localStorage.getItem('dust3d.sideTab') ?? '') ? localStorage.getItem('dust3d.sideTab') : 'Parts') as 'Parts' | 'Rig' | 'Animation',
   partsView: (localStorage.getItem('dust3d.partsView') === 'grid' ? 'grid' : 'list') as 'list' | 'grid',
 
-  examples: [] as string[],
+  /** the ?model= example the document was loaded from, kept for the autosave session */
   example: '',
   hasReference: false,
-  referenceOpacity: 0.5,
+  referenceOpacity: Number(localStorage.getItem('dust3d.referenceOpacity') ?? '0.5'),
   dropHint: false,
   helpOpen: false,
   agentOpen: false,
+  settingsOpen: false,
+  /** a short, self-clearing hint shown at the bottom of the window */
+  toast: '',
+  /** colour given to every newly created part (#rrggbb) */
+  defaultColor: parseHexColor(localStorage.getItem('dust3d.defaultColor') ?? '') ?? '#ffffff',
+  /** right-click menu on the 2D skeleton canvas */
+  skeletonMenu: undefined as { x: number; y: number } | undefined,
 
   /** the link to the dust3d-web MCP server (src/agent/link.ts) */
   agent: 'off' as 'off' | 'searching' | 'connected',
@@ -63,6 +71,17 @@ export const state = reactive({
 
 /** The open document. Read it through doc() in components, so they follow its changes. */
 export const docRef = shallowRef(new EditorDocument());
+
+/** Default colour for new parts: kept in localStorage and in the document's creation defaults. */
+newPartDefaults.color = toArgbColor(state.defaultColor);
+export function setDefaultColor(value: string): boolean {
+  const hex = parseHexColor(value);
+  if (!hex) return false;
+  state.defaultColor = hex;
+  newPartDefaults.color = toArgbColor(hex);
+  localStorage.setItem('dust3d.defaultColor', hex);
+  return true;
+}
 
 /** The document, as a reactive dependency of the caller. */
 export function doc(): EditorDocument {
@@ -197,7 +216,7 @@ export function renamePart(partId: string, name: string) {
     // the name lives on the component, as the desktop has it; a part name would hide it
     if (d.part(partId)?.name) d.setPartAttributes([partId], { name: undefined });
     d.setComponentAttributes([componentId], { name: name + slot || undefined });
-  });
+  }, 'Rename part');
 }
 
 /** Renames a group ('' gives it no name, shown as "Group"). */
@@ -205,5 +224,5 @@ export function renameGroup(componentId: string, name: string) {
   const d = docRef.value;
   name = name.trim();
   if (name === (d.snapshot.components.get(componentId)?.name ?? '')) return;
-  d.edit(() => d.setComponentAttributes([componentId], { name: name || undefined }));
+  d.edit(() => d.setComponentAttributes([componentId], { name: name || undefined }), 'Rename group');
 }

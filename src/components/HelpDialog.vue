@@ -18,16 +18,20 @@ watch(
     <section class="about">
       <h2>About</h2>
       <p>
-        A web version of <a href="https://dust3d.org/" target="_blank" rel="noopener">Dust3D</a>, the free 3D modelling
-        tool by the Dust3D project. Its own modelling, texturing and rigging code runs here unchanged, compiled to
-        WebAssembly; the editor around it is new. The desktop app and its source are on
-        <a href="https://github.com/huxingyi/dust3d" target="_blank" rel="noopener">GitHub</a>
-        (<a href="https://github.com/huxingyi/dust3d/blob/master/LICENSE" target="_blank" rel="noopener">MIT licence</a>).
+        <strong>Dust3D Web Forge</strong> is a customized, AI-refined edition of
+        <a href="https://github.com/tarwin/dust3d-web" target="_blank" rel="noopener">Dust3D Web</a>, the browser
+        version of <a href="https://dust3d.org/" target="_blank" rel="noopener">Dust3D</a>. Its modelling, texturing
+        and rigging core is Dust3D's own code compiled to WebAssembly; the editor around it is a modified Dust3D
+        Web interface.
       </p>
       <p>
-        The source of this web version is on
-        <a href="https://github.com/tarwin/dust3d-web" target="_blank" rel="noopener">GitHub</a> too
-        (<a href="https://github.com/tarwin/dust3d-web/blob/main/LICENSE" target="_blank" rel="noopener">MIT licence</a>).
+        Source of this custom edition:
+        <a href="https://github.com/ZyuanC/Dust3D-Web-Forge" target="_blank" rel="noopener">GitHub</a>
+        (<a href="https://github.com/ZyuanC/Dust3D-Web-Forge/blob/main/LICENSE" target="_blank" rel="noopener">MIT licence</a>).
+        Based on <a href="https://github.com/tarwin/dust3d-web" target="_blank" rel="noopener">Dust3D Web</a> by
+        Tarwin Stroh-Spijer (MIT) and
+        <a href="https://github.com/huxingyi/dust3d" target="_blank" rel="noopener">Dust3D</a> by the Dust3D
+        project (MIT); the original notices are kept in LICENSE.
       </p>
       <p class="version">Version {{ version }}</p>
     </section>
@@ -37,11 +41,14 @@ watch(
         <dt><kbd>S</kbd> / <kbd>A</kbd></dt><dd>Select mode / Add mode</dd>
         <dt><kbd>X</kbd> <kbd>Y</kbd> <kbd>Z</kbd></dt><dd>Lock that axis while moving nodes</dd>
         <dt>Click, <kbd>⇧</kbd>-click, drag box</dt><dd>Select nodes and edges</dd>
+        <dt>Double-click a node</dt><dd>Select its whole part</dd>
         <dt>Drag a node</dt><dd>Move it (front: x/y, side: z/y); <kbd>⇧</kbd> locks the axis</dd>
         <dt>Wheel over a node</dt><dd>Change its radius (or the selection's)</dd>
         <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Shrink / grow selected radius</dd>
         <dt>Arrows</dt><dd>Nudge selection (<kbd>⇧</kbd> ×10)</dd>
         <dt><kbd>⌫</kbd> / <kbd>Del</kbd></dt><dd>Delete selection</dd>
+        <dt>Right-click in the 2D editor</dt><dd>Add mode: switch to Select mode; Select mode: Split / Delete menu</dd>
+        <dt><kbd>⌘C</kbd> <kbd>⌘V</kbd> <kbd>⌘D</kbd></dt><dd>Copy, paste, duplicate the selected parts (works across tabs and documents)</dd>
         <dt><kbd>⌘A</kbd></dt><dd>Select all</dd>
         <dt><kbd>Enter</kbd> (Rig tab)</dt><dd>Assign the selected edges to the picked bone</dd>
       </dl>

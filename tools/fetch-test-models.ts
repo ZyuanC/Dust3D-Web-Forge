@@ -4,9 +4,10 @@
 // the files exactly as upstream has them.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { shrinkReference } from './shrink-references.ts';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const out = join(root, 'public/models');
 const tree = await (await fetch('https://api.github.com/repos/huxingyi/dust3d-test-models/git/trees/main?recursive=1')).json();
 const paths: string[] = tree.tree.map((e: { path: string }) => e.path).filter((p: string) => p.endsWith('.ds3')).sort();

@@ -3,11 +3,12 @@
 //   node tools/test-rig.ts [--only name]
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { EditorDocument } from '../src/document/document.ts';
 import { serializeSnapshotXml } from '../src/document/snapshot.ts';
 import { loadNodeEngine } from './node-engine.ts';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : undefined;
 const paths: string[] = JSON.parse(await readFile(join(root, 'public/models/index.json'), 'utf8'));

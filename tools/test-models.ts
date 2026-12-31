@@ -5,10 +5,11 @@
 
 import { readFile, readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readDs3 } from '../src/ds3.ts';
 import { loadNodeEngine } from './node-engine.ts';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : undefined;
 const modelDir = args.find((a) => !a.startsWith('--') && a !== only) ?? join(root, 'public/models');

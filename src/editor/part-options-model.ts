@@ -99,6 +99,7 @@ export type Row =
   | { kind: 'select'; key: string; label: string; options: [string, string][]; value: string; title?: string; set(value: string): void; cutFace?: { points: [number, number][]; rotation: number } }
   | { kind: 'check'; key: string; label: string; tip: string; checked: boolean; set(on: boolean): void }
   | { kind: 'flags'; key: string; flags: { key: string; label: string; tip: string; on: boolean; toggle(): void }[] }
+  | { kind: 'choice'; key: string; label: string; tip: string; options: { value: string; label: string; tip: string; on: boolean; select(): void }[] }
   | { kind: 'hint'; key: string; text: string }
   /** a colour; with auto, it may be unset (Auto) */
   | { kind: 'color'; key: string; label: string; tip: string; value: string; auto?: { on: boolean; set(): void }; write(hex: string): void }
@@ -125,8 +126,8 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
   const model = role === 'Model';
   const childRoles = new Set(componentId ? doc.childrenOf(componentId).map((id) => doc.part(doc.snapshot.components.get(id)?.linkData ?? '')?.target) : []);
 
-  const setPart = (attrs: Attrs2) => doc.edit(() => doc.setPartAttributes([partId!], attrs));
-  const setComponent = (attrs: Attrs2) => doc.edit(() => doc.setComponentAttributes([componentId!], attrs));
+  const setPart = (attrs: Attrs2, label = 'Change property') => doc.edit(() => doc.setPartAttributes([partId!], attrs), label);
+  const setComponent = (attrs: Attrs2, label = 'Change property') => doc.edit(() => doc.setComponentAttributes([componentId!], attrs), label);
   const value = (scope: Scope, key: string) => (scope === 'part' ? part : component)?.[key];
 
   const slider = (spec: { key: string; label: string; min: number; max: number; def: number; scope: Scope; step?: number; int?: boolean; tip?: string }): SliderRow => {
@@ -152,17 +153,25 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
   };
   const check = (key: string, label: string, tip: string, checked: boolean, set: (on: boolean) => void): Row => ({ kind: 'check', key, label, tip, checked, set });
   const componentCheck = (key: string, label: string, tip = '') =>
-    check(key, label, tip, isTrue(value('component', key)), (on) => setComponent({ [key]: on ? 'true' : undefined }));
+    check(key, label, tip, isTrue(value('component', key)), (on) => setComponent({ [key]: on ? 'true' : undefined }, label));
   const hint = (key: string, text: string): Row => ({ kind: 'hint', key, text });
-  const combine = (): Row => ({
-    kind: 'select',
-    key: 'combineMode',
-    label: 'Combine',
-    options: COMBINE_MODES.map(([v, label]) => [v, label]),
-    value: component?.combineMode || 'Normal',
-    title: 'How this joins what comes before it in the list',
-    set: (v) => setComponent({ combineMode: v }),
-  });
+  /** A one-of-many choice shown as toggle buttons (like the flags row). */
+  const combine = (): Row => {
+    const current = component?.combineMode || 'Normal';
+    return {
+      kind: 'choice',
+      key: 'combineMode',
+      label: 'Combine',
+      tip: 'How this joins what comes before it in the list',
+      options: COMBINE_MODES.map(([value, label]) => ({
+        value,
+        label: label.replace(/\s*\(.*\)$/, ''),
+        tip: `${label}: how this joins what comes before it in the list`,
+        on: current === value,
+        select: () => setComponent({ combineMode: value }, 'Combine'),
+      })),
+    };
+  };
   const colorField = (key: string, label: string, tip: string, initial: string): Row => {
     const stored = value('component', key);
     return {
@@ -171,7 +180,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
       label,
       tip,
       value: stored || initial,
-      auto: { on: !stored, set: () => setComponent({ [key]: undefined }) },
+      auto: { on: !stored, set: () => setComponent({ [key]: undefined }, label) },
       write: (hex) => doc.setComponentAttributes([componentId!], { [key]: hex }),
     };
   };
@@ -179,7 +188,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
   // Part: role, colour, flags, combine
   if (part && partId) {
     const rows: Row[] = [];
-    rows.push({ kind: 'select', key: 'target', label: 'Role', options: ROLES, value: role!, set: (v) => setPart({ target: v === 'Model' ? undefined : v }) });
+    rows.push({ kind: 'select', key: 'target', label: 'Role', options: ROLES, value: role!, set: (v) => setPart({ target: v === 'Model' ? undefined : v }, 'Change role') });
     if (componentId && role !== 'CutFace') {
       const hex = (component?.color ?? '#ffffffff').replace('#', '');
       rows.push({
@@ -204,11 +213,11 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
       flags: flags.map((flag) => {
         const raw = part[flag.key];
         const on = flag.defaultOn ? raw === undefined || raw === '' || isTrue(raw) : isTrue(raw);
-        return { key: flag.key, label: flag.label, tip: flag.tip, on, toggle: () => setPart({ [flag.key]: flag.defaultOn ? (on ? 'false' : undefined) : on ? 'false' : 'true' }) };
+        return { key: flag.key, label: flag.label, tip: flag.tip, on, toggle: () => setPart({ [flag.key]: flag.defaultOn ? (on ? 'false' : undefined) : on ? 'false' : 'true' }, flag.label) };
       }),
     });
     if (role === 'CutFace') rows.push(hint('cutFaceUsage', `${cutFaceUsage(doc, partId)} Its front profile is the cross-section.`));
-    if (role === 'StitchingLoop') rows.push(check('fillLoopInterior', 'Fill loop interior', '', isTrue(part.fillLoopInterior), (on) => setPart({ fillLoopInterior: on ? 'true' : undefined })));
+    if (role === 'StitchingLoop') rows.push(check('fillLoopInterior', 'Fill loop interior', '', isTrue(part.fillLoopInterior), (on) => setPart({ fillLoopInterior: on ? 'true' : undefined }, 'Fill loop interior')));
     if (componentId && role !== 'CutFace') rows.push(combine());
     out.push({ title: 'Part', rows });
   } else if (componentId) {
@@ -220,7 +229,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
     const has = !!id && doc.assets.some((a) => a.name === `models/${id}.glb`);
     const use = (glb: Uint8Array) => {
       const modelId = doc.addAsset('model', glb);
-      setPart({ importedModelId: modelId });
+      setPart({ importedModelId: modelId }, 'Import model');
     };
     out.push({
       title: 'Imported model',
@@ -274,7 +283,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
           label: 'Shape',
           options,
           value: cutFace,
-          set: (v) => setPart({ cutFace: v === 'Quad' ? undefined : v }),
+          set: (v) => setPart({ cutFace: v === 'Quad' ? undefined : v }, 'Change cut face'),
           cutFace: { points: cutFacePoints(doc, cutFace), rotation: Number(part!.cutRotation ?? 0) },
         },
         slider({ key: 'cutRotation', label: 'Rotation', min: -1, max: 1, def: 0, scope: 'part', tip: 'Turns the cross-section about the part (±1: half a turn)' }),
@@ -288,7 +297,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
       rows: [
         slider({ key: 'deformThickness', label: 'Thickness', min: 0, max: 2, def: 1, scope: 'part' }),
         slider({ key: 'deformWidth', label: 'Width', min: 0, max: 2, def: 1, scope: 'part' }),
-        check('deformUnified', 'Unified', 'A deformed width or thickness uses the part’s largest radius at every node', isTrue(part!.deformUnified), (on) => setPart({ deformUnified: on ? 'true' : undefined })),
+        check('deformUnified', 'Unified', 'A deformed width or thickness uses the part’s largest radius at every node', isTrue(part!.deformUnified), (on) => setPart({ deformUnified: on ? 'true' : undefined }, 'Unified deform')),
       ],
     });
   }
@@ -344,12 +353,12 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
           try {
             const png = await imageToPng(file);
             const imageId = doc.addAsset('image', png);
-            setComponent({ colorImageId: imageId });
+            setComponent({ colorImageId: imageId }, 'Set image');
           } catch {
             setStatus(`${file.name}: not an image this browser can read`, true);
           }
         },
-        clear: () => setComponent({ colorImageId: undefined }),
+        clear: () => setComponent({ colorImageId: undefined }, 'Clear image'),
       },
     ];
     if (model) rows.push(slider({ key: 'textureDetail', label: 'Detail', min: 0.25, max: 4, def: 1, scope: 'part', tip: 'The part’s share of the texture: 2 gives it twice the texels across (a head with a face painted on it)' }));
@@ -365,7 +374,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
         label: 'Kind',
         options: [['', 'None'], ['Knotwork', 'Knotwork'], ['Braid', 'Braid'], ['Diamonds', 'Diamonds'], ['Strands', 'Strands']],
         value: kind,
-        set: (v) => setComponent({ ornament: v || undefined }),
+        set: (v) => setComponent({ ornament: v || undefined }, 'Ornament kind'),
       },
     ];
     if (kind) {
@@ -402,7 +411,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
           set: (v) => {
             const slotValue = v.trim();
             const name = slotValue ? `${base} @${slotValue}` : base;
-            if (name !== full) setComponent({ name: name || undefined });
+            if (name !== full) setComponent({ name: name || undefined }, 'Change equipment slot');
           },
         },
       ],
@@ -437,7 +446,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
     const mode = c.wrap ?? '';
     const cloth = mode === 'Cloth';
     const rows: Row[] = [
-      { kind: 'select', key: 'wrap', label: 'Mode', options: [['', 'None'], ['Skin', 'Creature skin'], ['Cloth', 'Cloth']], value: mode, set: (v) => setComponent({ wrap: v || undefined }) },
+      { kind: 'select', key: 'wrap', label: 'Mode', options: [['', 'None'], ['Skin', 'Creature skin'], ['Cloth', 'Cloth']], value: mode, set: (v) => setComponent({ wrap: v || undefined }, 'Wrap mode') },
     ];
     if (!mode) {
       rows.push(hint('wrapHint', 'Creature skin replaces the children with one seamless skin over them. Cloth keeps them and adds a loose garment over them.'));
@@ -454,7 +463,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
         'Keep children',
         'Show the children under the wrap (a garment over the body). Off: the children only shape the wrap.',
         keepValue === undefined || keepValue === '' ? cloth : isTrue(keepValue),
-        (on) => setComponent({ wrapKeep: on ? 'true' : 'false' }),
+        (on) => setComponent({ wrapKeep: on ? 'true' : 'false' }, 'Keep children'),
       ),
     );
     // weights from: a group outside this one (a garment takes its weights from the body)
@@ -470,7 +479,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
       options: groups,
       value: c.wrapBindTo ?? '',
       title: 'Where the skin weights come from: pick the body a garment is worn over, so both bend alike',
-      set: (v) => setComponent({ wrapBindTo: v || undefined }),
+      set: (v) => setComponent({ wrapBindTo: v || undefined }, 'Wrap weights'),
     });
     rows.push(slider({ key: 'wrapFaces', label: 'Faces', min: 64, max: 20000, def: cloth ? 1200 : 1600, step: 16, int: true, scope: 'component' }));
     const pattern = c.wrapPattern ?? '';
@@ -480,7 +489,7 @@ export function optionSections(doc: EditorDocument, target: OptionsTarget, setSt
       label: 'Pattern',
       options: [['', 'None'], ['Spots', 'Spots'], ['Rosettes', 'Rosettes'], ['Stripes', 'Stripes'], ['Patches', 'Patches'], ['Mottled', 'Mottled'], ['Scales', 'Scales'], ['Hide', 'Hide']],
       value: pattern,
-      set: (v) => setComponent({ wrapPattern: v || undefined }),
+      set: (v) => setComponent({ wrapPattern: v || undefined }, 'Wrap pattern'),
     });
     if (pattern) {
       rows.push(
@@ -518,8 +527,8 @@ function multiPartSections(doc: EditorDocument, partIds: string[], setStatus: (t
   const componentIds = partIds.map((id) => doc.componentOfPart(id)).filter((id): id is string => !!id);
   const components = componentIds.map((id) => doc.snapshot.components.get(id)!);
   const roles = new Set(parts.map((p) => p.target || 'Model'));
-  const setParts = (attrs: Attrs2) => doc.edit(() => doc.setPartAttributes(partIds, attrs));
-  const setComponents = (attrs: Attrs2) => doc.edit(() => doc.setComponentAttributes(componentIds, attrs));
+  const setParts = (attrs: Attrs2, label = 'Change property') => doc.edit(() => doc.setPartAttributes(partIds, attrs), label);
+  const setComponents = (attrs: Attrs2, label = 'Change property') => doc.edit(() => doc.setComponentAttributes(componentIds, attrs), label);
   const mixedSelect = (key: string, label: string, options: [string, string][], values: string[], set: (v: string) => void, title?: string): Row => {
     const same = new Set(values).size === 1;
     return {
@@ -568,7 +577,7 @@ function multiPartSections(doc: EditorDocument, partIds: string[], setStatus: (t
         tip: `${flag.tip}${some ? '. On for some of the selected parts' : ''}`,
         on,
         // all on: all off; otherwise all on
-        toggle: () => setParts({ [flag.key]: flag.defaultOn ? (on ? 'false' : undefined) : on ? 'false' : 'true' }),
+        toggle: () => setParts({ [flag.key]: flag.defaultOn ? (on ? 'false' : undefined) : on ? 'false' : 'true' }, flag.label),
       };
     }),
   });
@@ -589,16 +598,20 @@ function multiPartSections(doc: EditorDocument, partIds: string[], setStatus: (t
     });
   }
   if (componentIds.length) {
-    rows.push(
-      mixedSelect(
-        'combineMode',
-        'Combine',
-        COMBINE_MODES.map(([v, label]) => [v, label]),
-        components.map((c) => c.combineMode || 'Normal'),
-        (v) => setComponents({ combineMode: v }),
-        'How each joins what comes before it in the list',
-      ),
-    );
+    const currents = components.map((c) => c.combineMode || 'Normal');
+    rows.push({
+      kind: 'choice',
+      key: 'combineMode',
+      label: 'Combine',
+      tip: 'How each joins what comes before it in the list',
+      options: COMBINE_MODES.map(([value, label]) => ({
+        value,
+        label: label.replace(/\s*\(.*\)$/, ''),
+        tip: `${label}: how each joins what comes before it in the list`,
+        on: currents.every((v) => v === value),
+        select: () => setComponents({ combineMode: value }, 'Combine'),
+      })),
+    });
   }
   out.push({ title: 'Parts', rows });
   if (!componentIds.length) return out;
@@ -621,12 +634,12 @@ function multiPartSections(doc: EditorDocument, partIds: string[], setStatus: (t
             if (!file) return;
             try {
               const id = doc.addAsset('image', await imageToPng(file));
-              setComponents({ colorImageId: id });
+              setComponents({ colorImageId: id }, 'Set image');
             } catch {
               setStatus(`${file.name}: not an image this browser can read`, true);
             }
           },
-          clear: () => setComponents({ colorImageId: undefined }),
+          clear: () => setComponents({ colorImageId: undefined }, 'Clear image'),
         },
       ],
     });
@@ -635,7 +648,7 @@ function multiPartSections(doc: EditorDocument, partIds: string[], setStatus: (t
   if (!special) {
     const kinds = components.map((c) => c.ornament ?? '');
     const rows: Row[] = [
-      mixedSelect('ornament', 'Kind', [['', 'None'], ['Knotwork', 'Knotwork'], ['Braid', 'Braid'], ['Diamonds', 'Diamonds'], ['Strands', 'Strands']], kinds, (v) => setComponents({ ornament: v || undefined })),
+      mixedSelect('ornament', 'Kind', [['', 'None'], ['Knotwork', 'Knotwork'], ['Braid', 'Braid'], ['Diamonds', 'Diamonds'], ['Strands', 'Strands']], kinds, (v) => setComponents({ ornament: v || undefined }, 'Ornament kind')),
     ];
     if (new Set(kinds).size === 1 && kinds[0]) {
       const stored = mostCommon(components.map((c) => c.ornamentColor ?? ''));
@@ -646,7 +659,7 @@ function multiPartSections(doc: EditorDocument, partIds: string[], setStatus: (t
           label: 'Colour',
           tip: 'The colour of the ornament (Auto: a darker tone of each part’s colour)',
           value: stored || '#404040',
-          auto: { on: components.every((c) => !c.ornamentColor), set: () => setComponents({ ornamentColor: undefined }) },
+          auto: { on: components.every((c) => !c.ornamentColor), set: () => setComponents({ ornamentColor: undefined }, 'Ornament colour') },
           write: (hex) => doc.setComponentAttributes(componentIds, { ornamentColor: hex }),
         },
         slider({ key: 'ornamentScale', label: 'Size', min: 0.005, max: 0.2, def: 0.03, step: 0.001, tip: 'The size of one repeat, in model units' }),

@@ -1,7 +1,20 @@
+# dependencies and build output
 node_modules/
 build/
 dist/
-public/engine/
-public/models/
-.DS_Store
 .netlify/
+
+# generated data (public/engine is committed so the app runs out of the box)
+public/models/
+
+# local editor / WorkBuddy data
+.workbuddy/
+
+# local env and logs
+.env
+.env.*
+*.log
+
+# OS junk
+.DS_Store
+Thumbs.db
