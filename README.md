@@ -10,8 +10,8 @@ on two open-source projects, both released under the MIT licence:
 
 - **[Dust3D](https://github.com/huxingyi/dust3d)** — the C++ modelling, texturing, rigging and
   animation core (plus the agent modelling toolkit). Copyright (c) the Dust3D Project, MIT.
-  Its source is vendored in [`vendor/dust3d`](vendor/dust3d) as a git submodule and compiled to
-  WebAssembly; it keeps its own [MIT licence](vendor/dust3d/LICENSE).
+  Its source is vendored in [`vendor/dust3d`](https://github.com/huxingyi/dust3d) as a git submodule and compiled to
+  WebAssembly; it keeps its own [MIT licence](https://github.com/huxingyi/dust3d/blob/master/LICENSE).
 - **[Dust3D Web](https://github.com/tarwin/dust3d-web)** — the browser port and its Vue 3 /
   TypeScript / Three.js editor, by Tarwin Stroh-Spijer, MIT. **This project is a modified version
   of that codebase**; its original copyright notice is kept in [LICENSE](LICENSE).
@@ -149,5 +149,5 @@ models in an open editor tab. It is optional and off unless you turn on **Agent*
 MIT — the same licence as both upstream projects. See [LICENSE](LICENSE): the original Dust3D Web
 copyright notice (Tarwin Stroh-Spijer) is retained, and the modifications in this repository are
 released under the same MIT terms. The vendored Dust3D core keeps its own
-[MIT licence](vendor/dust3d/LICENSE), as does [`mcp/`](mcp/LICENSE). All copyright notices must be
+[MIT licence](https://github.com/huxingyi/dust3d/blob/master/LICENSE), as does [`mcp/LICENSE`](mcp/LICENSE). All copyright notices must be
 kept when this project is copied, modified or redistributed.
